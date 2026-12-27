@@ -1,0 +1,128 @@
+// Typed access to the assistant (`crates/ai`). Text arrives while it is written.
+import { Channel, invoke } from '@tauri-apps/api/core';
+import { inApp, type Pos } from './api';
+
+/** The page on screen. The assistant may use it even before it counts as read. */
+export interface Page { section: number; start: number; end: number }
+export type Range = [section: number, start: number, end: number];
+
+export interface Quote { section: number; start: number; end: number; text: string }
+export interface Message {
+  id: number; who: 'reader' | 'cho'; text: string; quote: Quote | null;
+  /** Set when the answer comes later in the book. */
+  later: string | null;
+  /** Where an answer from unread text comes from. */
+  spoiler: string | null;
+}
+export interface Settings { model: string; translateTo: string; explainIn: string; charm: boolean; prepare: boolean }
+interface Window5h { utilization: number; resetsAt: number }
+export interface Status {
+  error: Problem | null; settings: Settings;
+  limits: { five_hour?: Window5h; seven_day?: Window5h } | null;
+}
+/** A comment of the charm, and the sentence it is about. */
+export interface Moment extends Quote { index: number; comment: string }
+export type Preparation = 'none' | 'preparing' | 'ready';
+export interface Follow { part: number | null; status: Preparation; moments: Moment[] }
+export interface Part { title: string; titles: string[]; kind: 'body' | 'front' | 'back' | 'notes'; start: Pos; end: Pos; words: number }
+export interface Point { id: string; text: string; basis: 'text' | 'reader_view' | 'edited'; at: Range | null; original: string | null }
+export interface Edit { op: 'replace' | 'add' | 'remove'; id: string; claim: string; basis: 'text' | 'reader_view' }
+export interface Question { question: string; quote: string; at: Range; options: { text: string; correct: boolean; why: string }[] }
+export type Verdict = 'got_it' | 'partly' | 'not_yet';
+export interface Chapter {
+  part: number; title: string; status: Preparation; error?: Problem | null;
+  points?: Point[]; canUndo?: boolean; quiz?: Question[]; open?: { question: string; at: Range | null };
+}
+
+export type Problem =
+  | { kind: 'not_installed' | 'signed_out' | 'offline' }
+  | { kind: 'old_version'; found: string }
+  | { kind: 'limit'; resetsAt: number | null }
+  | { kind: 'ended' | 'other'; message: string };
+
+export interface Progress { text?: string; reset?: true; next?: true }
+
+async function call<T>(method: string, params: object = {}, on?: (event: Progress) => void): Promise<T> {
+  if (inApp) {
+    let over = false;
+    const channel = new Channel<Progress>();
+    channel.onmessage = (event) => over || on?.(event);
+    try {
+      return await invoke<T>('assist', { method, params, on: channel });
+    } finally {
+      over = true;
+    }
+  }
+  const response = await fetch(`/api/assist/${method}`, {
+    method: 'POST', headers: { 'X-Cho': '1' }, body: JSON.stringify(params),
+  });
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let rest = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) throw { kind: 'ended', message: '' } satisfies Problem;
+    const lines = (rest + value).split('\n');
+    rest = lines.pop()!;
+    for (const line of lines) {
+      const v = JSON.parse(line);
+      if (v.event) on?.(v.event);
+      else if ('result' in v) return v.result as T;
+      else throw v.error;
+    }
+  }
+}
+
+let jobs = 0;
+/** An id for a request that `assist.stop` can end. */
+export const newJob = () => `job-${Date.now()}-${++jobs}`;
+
+type On = (event: Progress) => void;
+type At = { book: string; part: number };
+
+export const assist = {
+  status: (fresh = false) => call<Status>('status', { fresh }),
+  settings: (change: Partial<Settings>) => call<Settings>('settings', { change }),
+  open: (book: string) => call<null>('open', { book }),
+  forget: (book: string) => call<null>('forget', { book }),
+  stop: (id: string) => call<null>('stop', { id }),
+
+  passage: (p: { book: string; task: 'explain' | 'translate'; section: number; start: number; end: number; page: Page; job: string }, on: On) =>
+    call<{ text: string; stopped: boolean }>('passage', p, on),
+
+  chat: (book: string, page: Page) => call<{ messages: Message[]; knows: string; gaps: boolean }>('chat.list', { book, page }),
+  ask: (p: { book: string; page: Page; text: string; quote?: Omit<Quote, 'text'>; about?: string; ahead: boolean; job: string }, on: On) =>
+    call<Message[]>('chat.ask', p, on),
+  tell: (p: { book: string; page: Page; message: number; job: string }, on: On) => call<Message>('chat.tell', p, on),
+  clearChat: (book: string) => call<null>('chat.clear', { book }),
+
+  follow: (book: string, page: Page) => call<Follow>('follow', { book, page }),
+  chapter: (at: At) => call<Chapter>('chapter.get', at),
+  prepare: (at: At) => call<Chapter>('chapter.prepare', at),
+  editPoint: (at: At, id: string, text: string) => call<Chapter>('points.edit', { ...at, id, text }),
+  debate: (at: At, id: string, text: string, said: { who: string; text: string }[]) =>
+    call<{ reply: string; edits: Edit[] }>('points.debate', { ...at, id, text, said }),
+  accept: (at: At, edits: Edit[]) => call<Chapter>('points.accept', { ...at, edits }),
+  undo: (at: At) => call<Chapter>('points.undo', at),
+  recordAnswer: (at: At, question: string, answer: string, verdict: Verdict) =>
+    call<null>('quiz.record', { ...at, question, answer, verdict }),
+  grade: (at: At, answer: string) => call<{ verdict: Verdict; feedback: string }>('quiz.grade', { ...at, answer }),
+  momentShown: (at: At, index: number, opened: boolean) => call<null>('moment.shown', { ...at, index, opened }),
+};
+
+/** What went wrong, in words that say what to do. */
+export function explainProblem(e: unknown): string {
+  const p = (e && typeof e === 'object' && 'kind' in e ? e : { kind: 'other', message: String(e) }) as Problem;
+  switch (p.kind) {
+    case 'not_installed': return 'cho answers through Claude Code, and it is not installed on this Mac.';
+    case 'old_version': return `Claude Code ${p.found} is too old for cho. Open Terminal and run “claude update”.`;
+    case 'signed_out': return 'Claude Code is signed out. Open Terminal, run “claude” and sign in.';
+    case 'offline': return 'cho cannot reach Claude. Check the internet connection.';
+    case 'limit': {
+      const at = p.resetsAt ? new Date(p.resetsAt * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+      return `Your Claude plan has reached its limit.${at && ` It resets ${at}.`}`;
+    }
+    default: return p.message || 'The answer broke off.';
+  }
+}
+export const SETUP_URL = 'https://code.claude.com/docs/en/setup';
+export const needsSetup = (e: unknown) => (e as Problem | null)?.kind === 'not_installed';

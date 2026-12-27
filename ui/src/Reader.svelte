@@ -2,12 +2,19 @@
   import { onMount, untrack } from 'svelte';
   import { api, openUrl, type Book, type Highlight, type Hit, type OpenBook, type Pos } from './lib/api';
   import type { Span } from './lib/anchors';
+  import { assist, type Follow, type Moment, type Page, type Part, type Quote, type Range, type Settings } from './lib/assist';
+  import { Conversation } from './lib/conversation.svelte';
+  import { charm } from './lib/charm';
   import { MARGIN_GAP, THEMES, type Size, type Theme } from './lib/design';
-  import type { BookView, Box, Place, Selected, Shown, Style } from './lib/view';
+  import type { BookView, Box, Place, Selected, Shown, Spot, Style } from './lib/view';
   import { deleteWithUndo, minutesLeft } from './lib/actions';
   import { toast } from './lib/toast.svelte';
   import { EpubView } from './lib/epub-view';
+  import Answer, { type Card } from './Answer.svelte';
+  import ChapterEnd from './ChapterEnd.svelte';
+  import Chat from './Chat.svelte';
   import Icon from './Icon.svelte';
+  import Moth from './Moth.svelte';
   import Note from './Note.svelte';
 
   let { id, at, style, chosen, setStyle, library, allHighlights }: {
@@ -35,6 +42,23 @@
   let hits = $state.raw<Hit[] | null>(null);
   let searchBox = $state<HTMLInputElement>();
   let height = $state(0);
+  let width = $state(0);
+
+  // The assistant. Reading never waits for any of it.
+  // svelte-ignore state_referenced_locally
+  const talk = new Conversation(id);
+  let settings = $state.raw<Settings | null>(null);
+  let parts = $state.raw<Part[]>([]);
+  let card = $state.raw<Card | null>(null);
+  let cardTall = $state(0);
+  let chat = $state(false);
+  let quote = $state.raw<Quote | null>(null);
+  let following = $state.raw<Follow | null>(null);
+  let moment = $state.raw<{ part: number; moment: Moment; box: Box } | null>(null);
+  /** The summary and quiz of a chapter. It stays loaded while the reader looks up a passage. */
+  let end = $state<{ part: number; open: boolean } | null>(null);
+  /** Chapters whose end was already shown, so turning back and forth does not repeat it. */
+  const ended = new Set<number>();
 
   const pdf = $derived(open?.book.format === 'pdf');
   const marked = $derived(highlights.find((h) => h.id === active?.id));
@@ -85,6 +109,7 @@
     shownFor = 0;
     place = next;
     active = null;
+    if (moved) turned();
     if (moved) void api.setPosition(id, { section: next.section, offset: next.start }).catch(console.error);
   }
 
@@ -100,6 +125,7 @@
   const failed = (e: unknown) => toast.show(String(e));
 
   function jump(pos: Pos, mark?: Span) {
+    if (end) end.open = false;
     if (place) back = [...back.slice(-19), { section: place.section, offset: place.start }];
     selected = active = null;
     panel = null;
@@ -140,7 +166,11 @@
   }
 
   function onKey(e: KeyboardEvent) {
-    if ((e.target as Element | null)?.matches?.('input, textarea')) return;
+    if ((e.target as Element | null)?.matches?.('input, textarea, select')) return;
+    if (end?.open) {
+      if (e.key === 'Escape') end.open = false;
+      return;
+    }
     const command = e.metaKey || e.ctrlKey;
     // Shift with arrows extends a selection. Enter and Space press a focused button.
     if (e.altKey || (e.shiftKey && e.key.startsWith('Arrow'))) return;
@@ -161,10 +191,16 @@
           ArrowUp: () => view?.prev(),
           PageUp: () => view?.prev(),
           Escape: () => {
+            if (card) card = null;
+            else if (!selected && !active && !panel) chat = false;
             view?.clearSelection();
             active = null;
             panel = null;
           },
+          KeyE: () => about('explain'),
+          KeyT: () => about('translate'),
+          KeyA: () => about('ask'),
+          KeyD: () => toggleChat(),
           KeyH: () => {
             if (active) void removeActive();
             else if (selected || view?.selectAtPointer()) void highlight();
@@ -177,6 +213,106 @@
     e.preventDefault();
     action();
   }
+
+  // ---- The assistant ---------------------------------------------------------------------
+
+  const page = (): Page => ({ section: place!.section, start: place!.start, end: place!.end });
+
+  let cards = 0;
+  function openCard(kind: Card['kind'], at: Quote, box: Box, comment?: string) {
+    card = { key: `card-${++cards}`, kind, at, box, comment };
+    cardTall = 0;
+    active = null;
+    moment = null;
+  }
+
+  /** Explains, translates or asks about what is selected, or the sentence under the pointer. */
+  function about(kind: 'explain' | 'translate' | 'ask') {
+    let at: (Spot & { text: string; box: Box }) | null = selected;
+    if (active && marked) at = { ...marked, box: active.box };
+    if (!at && view?.selectAtPointer()) at = selected;
+    if (!at) return;
+    const { section, start, end, text, box } = at;
+    if (kind === 'ask' && chat) quote = { section, start, end, text };
+    else openCard(kind, { section, start, end, text }, box);
+  }
+
+  function toggleChat() {
+    chat = !chat;
+    card = null;
+    moment = null;
+  }
+
+  async function changeSettings(change: Partial<Settings>) {
+    settings = { ...settings!, ...change };
+    if (change.charm === false) moment = null;
+    settings = await assist.settings(change);
+  }
+
+  $effect(() => view?.mark(card?.at ?? quote));
+
+  let turnTimer: ReturnType<typeof setTimeout> | undefined;
+  function turned() {
+    card = null;
+    moment = null;
+    clearTimeout(turnTimer);
+    // Flipping through pages asks for nothing.
+    turnTimer = setTimeout(() => void look().catch(console.error), 500);
+  }
+
+  /** Learns how the chapter stands, and lets the charm speak if it has something for this page. */
+  async function look() {
+    const at = page();
+    const found = await assist.follow(id, at);
+    if (at.section !== place?.section || at.start !== place.start) return;
+    following = found;
+    if (end && found.part !== end.part && !end.open) end = null;
+    const next = found.moments[0];
+    if (!next || !charm.mayGlow() || selected || active || panel || card || chat || end?.open) return;
+    const box = view?.boxOf(next);
+    if (!box || found.part === null) return;
+    moment = { part: found.part, moment: next, box };
+    charm.glowed();
+    void assist.momentShown({ book: id, part: found.part }, next.index, false);
+  }
+
+  function touchCharm() {
+    if (!moment) return toggleChat();
+    const { part, moment: m, box } = moment;
+    void assist.momentShown({ book: id, part }, m.index, true);
+    openCard('comment', { section: m.section, start: m.start, end: m.end, text: m.text }, box, m.comment);
+  }
+
+  /** True when the page is the last of a chapter whose summary is ready or under way. */
+  function endsChapter(): boolean {
+    const at = following;
+    if (!at || at.part === null || at.status === 'none' || !place || ended.has(at.part)) return false;
+    return chars({ section: place.section, offset: place.end }, parts[at.part].end) <= 2;
+  }
+  function forward(): boolean {
+    if (!endsChapter()) return false;
+    showEnd(following!.part!);
+    return true;
+  }
+  function showEnd(part: number) {
+    ended.add(part);
+    if (end?.part === part) end.open = true;
+    else end = { part, open: true };
+    view?.clearSelection();
+    card = moment = null;
+    panel = null;
+    flushReading();
+  }
+  const herePart = $derived.by(() => {
+    if (!place) return -1;
+    const { section, start, end } = place;
+    const last = Math.max(start, end - 1);
+    return parts.findLastIndex((p) => p.start.section < section || (p.start.section === section && p.start.offset <= last));
+  });
+  const nextPart = $derived(end ? parts.find((p, i) => i > end!.part && p.kind === 'body') : undefined);
+  const markedIn = (part: Part) => highlights.filter((h) =>
+    (h.section > part.start.section || (h.section === part.start.section && h.start >= part.start.offset)) &&
+    (h.section < part.end.section || (h.section === part.end.section && h.start < part.end.offset)));
 
   // ---- Highlights -----------------------------------------------------------------------
 
@@ -209,13 +345,27 @@
     toast.show('Copied');
   }
 
+  const STRIP = 'left:calc((100vw - var(--side)) / 2);bottom:10px;transform:translateX(-50%)';
+  const topOf = (box: Box, tall: number) => Math.min(Math.max(box.top - 8, 64), Math.max(64, height - tall - 72));
   /** Beside the sentence when there is a margin, else in the strip under the page. */
   function beside(box: Box, tall: number): string {
-    if (!place || place.margin === null) return 'left:50%;bottom:10px;transform:translateX(-50%)';
-    const top = Math.min(Math.max(box.top - 8, 64), Math.max(64, height - tall - 72));
-    return `left:${place.margin + MARGIN_GAP}px;top:${top}px`;
+    if (!place || place.margin === null) return STRIP;
+    return `left:${place.margin + MARGIN_GAP}px;top:${topOf(box, tall)}px`;
   }
   const strip = $derived(place?.margin === null);
+
+  /** The charm rests low in the margin, and flies to its sentence or to the open card. */
+  const perch = $derived.by(() => {
+    if (!place) return '';
+    const low = height - 128;
+    if (place.margin === null) return `left:${width - (chat ? side : 0) - 62}px;top:${low}px`;
+    const left = place.margin + MARGIN_GAP;
+    if (card) return `left:${left + 4}px;top:${topOf(card.box, cardTall) + 6}px`;
+    if (moment) return `left:${left - 8}px;top:${Math.max(60, (moment.box.top + moment.box.bottom) / 2 - 24)}px`;
+    return `left:${left - 8}px;top:${low}px`;
+  });
+  /** A wide window makes room for the chat. A narrow one lets it cover the page. */
+  const side = $derived(chat && width >= 900 ? 392 : 0);
 
   // ---- Life cycle -----------------------------------------------------------------------
 
@@ -231,13 +381,22 @@
     const events = {
       place: onPlace,
       select: (s: Selected | null) => {
+        // The layout can move under an open card, which then only follows its passage.
+        if (s && card && s.section === card.at.section && s.start === card.at.start && s.end === card.at.end) {
+          card = { ...card, box: s.box };
+        } else card = null;
         selected = s;
         active = null;
         panel = null;
+        moment = null;
       },
-      highlight: (hid: string, box: Box) => (active = { id: hid, box }),
+      highlight: (hid: string, box: Box) => {
+        active = { id: hid, box };
+        card = moment = null;
+      },
       link: (href: string, section: number) => void follow(href, section).catch(failed),
       key: onKey,
+      forward,
     };
     (async () => {
       let book = await api.open(id);
@@ -261,6 +420,12 @@
       view = made;
       await made.goTo(at?.pos ?? book.position ?? { section: 0, offset: 0 }, at?.mark);
       status = '';
+      // Without the assistant the reader still works, so nothing here may stop it.
+      const ask = (work: Promise<unknown>) => void work.catch(console.error);
+      ask(assist.status().then((s) => (settings = s.settings)));
+      ask(api.parts(id).then((p) => (parts = p)));
+      ask(assist.open(id));
+      ask(talk.load(page()));
     })().catch((e) => (status = String(e)));
 
     const timer = setInterval(flushReading, 5000);
@@ -274,14 +439,16 @@
       gone = true;
       flushReading();
       clearInterval(timer);
+      clearTimeout(turnTimer);
       document.removeEventListener('visibilitychange', visibility);
       view?.destroy();
     };
   });
 </script>
 
-<svelte:window onkeydown={onKey} bind:innerHeight={height} />
+<svelte:window onkeydown={onKey} bind:innerHeight={height} bind:innerWidth={width} />
 
+<div class="all" style:--side="{side}px">
 <div class="reader">
   <div class="bar" data-tauri-drag-region>
     <button class="btn" onclick={library}><Icon name="left" />Library</button>
@@ -291,6 +458,7 @@
     <button class={['btn icon', panel === 'search' && 'on']} aria-label="Search this book" aria-expanded={panel === 'search'} onclick={() => toggle('search')}><Icon name="search" /></button>
     <button class="btn" disabled={!open} onclick={() => allHighlights(open!.book)}>Highlights</button>
     <button class={['btn aa', panel === 'style' && 'on']} aria-label="Text and theme" aria-expanded={panel === 'style'} onclick={() => toggle('style')}>Aa</button>
+    <button class={['btn outline', chat && 'on']} aria-pressed={chat} disabled={!settings} title="D" onclick={toggleChat}>Discuss the book</button>
   </div>
 
   <div class="page">
@@ -305,6 +473,7 @@
     <span class="where">{chapter?.title ?? open?.book.title ?? ''}</span>
     <span>{pdf && place ? `Page ${place.page} of ${place.pages}` : (progress?.left ?? '')}</span>
     <span class="space"></span>
+    {#if end && !end.open}<button class="btn" onclick={() => (end!.open = true)}>Back to the main points and quiz</button>{/if}
     <button class="btn" onclick={() => view?.next()}>Next page<Icon name="right" /></button>
   </footer>
   <div class="progress" aria-hidden="true" style:width="{(progress?.share ?? 0) * 100}%"></div>
@@ -317,7 +486,10 @@
     {:else}
       <p class="mute">This book has no table of contents.</p>
     {/each}
-    <button class="btn mute read" onclick={() => markRead().catch(failed)}>Mark as read up to this page</button>
+    {#if parts[herePart]?.kind === 'body'}
+      <button class="btn read" onclick={() => showEnd(herePart)}>Main points and quiz of this chapter</button>
+    {/if}
+    <button class="btn mute" onclick={() => markRead().catch(failed)}>Mark as read up to this page</button>
   </nav>
 {:else if panel === 'search'}
   <div class="card panel search">
@@ -366,25 +538,64 @@
   </div>
 {/if}
 
-{#if selected}
+{#if card}
+  {#key card.key}
+    <Answer {card} {talk} {page} {strip} style={beside(card.box, cardTall)} bind:tall={cardTall} {copy}
+      close={() => { card = null; view?.clearSelection(); }} chat={() => { card = null; chat = true; }} />
+  {/key}
+{:else if selected}
   {const s = $derived(selected)}
-  <div class={['card menu', strip && 'strip']} role="toolbar" aria-label="Selected text" style={beside(s.box, 96)}>
+  <div class={['card menu', strip && 'strip']} role="toolbar" aria-label="Selected text" style={beside(s.box, 212)}>
     <button class="btn" onclick={highlight}><span><i></i>Highlight</span><kbd>H</kbd></button>
+    <button class="btn" onclick={() => about('explain')}><span>Explain</span><kbd>E</kbd></button>
+    <button class="btn" onclick={() => about('translate')}><span>Translate</span><kbd>T</kbd></button>
+    <button class="btn" onclick={() => about('ask')}><span>Ask cho</span><kbd>A</kbd></button>
     <button class="btn" onclick={() => copy(s.text)}><span>Copy</span><kbd>⌘C</kbd></button>
   </div>
 {:else if active && marked}
   {const h = $derived(marked)}
-  <div class={['card menu mark', strip && 'strip']} role="group" aria-label="Highlight" style={beside(active.box, 150)}>
+  <div class={['card menu mark', strip && 'strip']} role="group" aria-label="Highlight" style={beside(active.box, 190)}>
     {#key h.id}<Note highlight={h} done={refreshHighlights} />{/key}
     <div>
-      <button class="btn" onclick={() => copy(h.text)}>Copy</button>
-      <button class="btn" onclick={removeActive}>Remove highlight</button>
+      <button class="btn" onclick={() => about('explain')}>Explain</button>
+      <button class="btn" onclick={() => about('translate')}>Translate</button>
+      <button class="btn" onclick={() => about('ask')}>Ask cho</button>
+    </div>
+    <div>
+      <button class="btn mute" onclick={() => copy(h.text)}>Copy</button>
+      <button class="btn mute" onclick={removeActive}>Remove highlight</button>
     </div>
   </div>
 {/if}
 
+{#if settings?.charm && place && !status && !(chat && strip) && !(card && strip)}
+  <button class={['charm', moment && 'glow', (moment || card) && 'awake']} style={perch}
+    aria-label={moment ? 'cho has a comment on this page' : 'Discuss the book'} onclick={touchCharm}>
+    <Moth busy={!!card && talk.pending?.owner === card.key} />
+  </button>
+{/if}
+
+{#if chat && settings && place}
+  <Chat {talk} page={{ section: place.section, start: place.start, end: place.end }} {settings} bind:quote change={(c) => void changeSettings(c).catch(failed)}
+    close={toggleChat} show={(q) => jump({ section: q.section, offset: q.start }, q)}
+    markRead={async () => { if (place) await api.markRead(id, { section: place.section, offset: place.end }); }} />
+{/if}
+</div>
+
+{#if end}
+  {#key end.part}
+    <div hidden={!end.open}>
+      <ChapterEnd book={id} part={end.part} marked={markedIn(parts[end.part])}
+        next={nextPart ? { title: nextPart.title, go: () => { const to = nextPart!; end = null; jump(to.start); } } : null}
+        back={() => (end!.open = false)}
+        show={([section, start, stop]: Range) => jump({ section, offset: start }, { start, end: stop })} />
+    </div>
+  {/key}
+{/if}
+
 <style>
-  .reader { height: 100%; display: flex; flex-direction: column; background: var(--page); position: relative; }
+  .all { display: contents; }
+  .reader { margin-right: var(--side); height: 100%; display: flex; flex-direction: column; background: var(--page); position: relative; }
   .aa { font: 500 18px/20px var(--book-font); }
   .page { flex: 1; position: relative; min-height: 0; }
   .host { position: absolute; inset: 0; }
@@ -402,14 +613,14 @@
   .contents .btn { white-space: normal; text-align: left; padding-block: 8px; flex: none; }
   .contents p { padding: 8px 12px; }
   .read { margin-top: 8px; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; }
-  .search { right: 20px; width: 400px; max-height: calc(100% - 130px); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .search { right: calc(20px + var(--side)); width: 400px; max-height: calc(100% - 130px); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
   .search p { padding: 0 6px; font-size: 13px; }
   .hits { overflow: auto; }
   .hit { display: block; width: 100%; padding: 8px 6px; border: 0; background: none; border-radius: 8px; text-align: left; font-size: 14px; line-height: 21px; overflow-wrap: anywhere; }
   .hit:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
   .hit small { display: block; font-size: 12px; line-height: 17px; }
   .hit b { color: var(--blue); }
-  .style { right: 20px; width: 320px; padding: 20px; display: flex; flex-direction: column; gap: 10px; font: 500 14px/20px var(--ui-font); }
+  .style { right: calc(20px + var(--side)); width: 320px; padding: 20px; display: flex; flex-direction: column; gap: 10px; font: 500 14px/20px var(--ui-font); }
   .style > div { display: flex; gap: 8px; }
   .style > div + .btn { align-self: flex-start; }
   .style > div .btn { flex: 1; justify-content: center; box-shadow: inset 0 0 0 1px var(--line); }
@@ -423,7 +634,14 @@
   kbd { font: 500 13px/18px var(--ui-font); color: var(--mute); }
   .mark { width: 316px; padding: 12px; gap: 8px; }
   .mark > div { display: flex; margin-left: -6px; }
+  .charm {
+    position: fixed; z-index: 7; width: 52px; height: 48px; padding: 0; border: 0; border-radius: 26px; background: none;
+    display: grid; place-items: center; opacity: 0.5;
+    transition: left 0.7s cubic-bezier(0.3, 0.8, 0.3, 1), top 0.7s cubic-bezier(0.3, 0.8, 0.3, 1), opacity 0.4s;
+  }
+  .charm:hover, .charm.awake { opacity: 1; }
+  .charm.glow::before { content: ''; position: absolute; inset: -4px; z-index: -1; border-radius: 30px; background: var(--tint); animation: glow 3.2s ease-in-out infinite; }
+  @keyframes glow { 50% { transform: scale(1.18); } }
   .strip { flex-direction: row; width: auto; }
-  .strip.mark { width: min(520px, 92vw); align-items: center; }
-  .strip.mark > div { flex: none; }
+  .strip.mark { width: min(620px, 92vw); }
 </style>

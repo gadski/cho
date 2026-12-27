@@ -60,4 +60,5 @@ textarea.note {
    the same in every theme, and `multiply` keeps the printed letters dark under them. */
 .textLayer ::selection { background: #dadffb; }
 .textLayer ::highlight(cho-mark) { background-color: #ffe98a; }
+.textLayer ::highlight(cho-ask) { background-color: #dadffb; }
 .textLayer ::highlight(cho-flash) { background-color: #b4bdf6; }

@@ -11,7 +11,10 @@ export type Shown = Style & { theme: Theme };
 /** A box in window coordinates. */
 export interface Box { left: number; top: number; right: number; bottom: number }
 
-export interface Selected extends Span { section: number; text: string; box: Box }
+/** A piece of text and the section it is in. */
+export interface Spot extends Span { section: number }
+
+export interface Selected extends Spot { text: string; box: Box }
 
 export interface Place {
   section: number; start: number; end: number;
@@ -28,6 +31,8 @@ export interface ViewEvents {
   highlight(id: string, box: Box): void;
   link(href: string, section: number): void;
   key(event: KeyboardEvent): void;
+  /** Asked before moving forward a page. True keeps the page, because something else is shown. */
+  forward(): boolean;
 }
 
 export interface BookView {
@@ -39,6 +44,10 @@ export interface BookView {
   /** Selects the sentence under the pointer. Returns false if there is none. */
   selectAtPointer(): boolean;
   clearSelection(): void;
+  /** Where a piece of text is in the window, or null when it is not drawn. */
+  boxOf(at: Spot): Box | null;
+  /** Tints the passage that an answer is about. */
+  mark(at: Spot | null): void;
   destroy(): void;
 }
 
@@ -48,19 +57,34 @@ export interface Layer { map: TextMap; section: number }
 type HighlightWindow = Window & typeof globalThis;
 
 /** Paints with the CSS Custom Highlight API, which leaves the DOM and its offsets untouched. */
-export function paint(win: Window, layers: Layer[], all: Highlight[]) {
+export function paint(win: Window, layers: Layer[], all: Highlight[], asked: Spot | null) {
   const w = win as HighlightWindow;
-  const ranges = layers.flatMap(({ map, section }) =>
-    all.filter((h) => h.section === section).map((h) => map.range(h)),
-  );
-  w.CSS.highlights.set('cho-mark', new w.Highlight(...ranges.filter((r) => r !== null)));
+  const find = (spots: Spot[]) => layers
+    .flatMap(({ map, section }) => spots.filter((s) => s.section === section).map((s) => map.range(s)))
+    .filter((r) => r !== null);
+  w.CSS.highlights.set('cho-ask', new w.Highlight(...find(asked ? [asked] : [])));
+  const marks = new w.Highlight(...find(all));
+  marks.priority = 1; // A saved sentence stays yellow while cho talks about it.
+  w.CSS.highlights.set('cho-mark', marks);
+}
+
+/** The box around a range, moved by where its document sits in the window. */
+export function boxOf(range: Range | null, { x, y }: { x: number; y: number }): Box | null {
+  const rects = [...(range?.getClientRects() ?? [])].filter((r) => r.width > 0);
+  if (!rects.length) return null;
+  return {
+    left: Math.min(...rects.map((r) => r.left)) + x,
+    top: Math.min(...rects.map((r) => r.top)) + y,
+    right: Math.max(...rects.map((r) => r.right)) + x,
+    bottom: Math.max(...rects.map((r) => r.bottom)) + y,
+  };
 }
 
 export function flash(win: Window, range: Range | null) {
   const w = win as HighlightWindow;
   if (!range) return;
   const mark = new w.Highlight(range);
-  mark.priority = 1;
+  mark.priority = 2;
   w.CSS.highlights.set('cho-flash', mark);
   setTimeout(() => {
     if (w.CSS?.highlights.get('cho-flash') === mark) w.CSS.highlights.delete('cho-flash');

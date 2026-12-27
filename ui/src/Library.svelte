@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { assist } from './lib/assist';
   import { api, type Book, type Highlight } from './lib/api';
   import { minutesLeft } from './lib/actions';
   import { toast } from './lib/toast.svelte';
@@ -42,6 +43,8 @@
     confirming = null;
     try {
       await api.removeBook(book.id);
+      // Claude Code's copy of the conversation goes too. It must not stop the removal.
+      void assist.forget(book.id).catch(console.error);
       toast.show(`Removed ${book.title}. Its highlights return if you add it again.`);
     } catch (e) {
       toast.show(String(e));

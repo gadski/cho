@@ -6,6 +6,7 @@ use crate::reading::Page;
 use crate::store::Point;
 use crate::Assistant;
 use cho_core::store::{Kind, Part};
+use cho_core::Pos;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -86,7 +87,8 @@ impl Assistant {
                 let Ok((section, start, end)) = serde_json::from_value::<(usize, usize, usize)>(m["at"].clone()) else { continue };
                 let here = section == page.section && start >= page.start && end <= page.end;
                 if here && shown.len() < most && !shown.contains(&i) && m["value"].as_i64() >= Some(WORTH_SAYING) {
-                    moments.push(json!({ "index": i, "section": section, "start": start, "end": end, "comment": m["comment"] }));
+                    let text = self.core.text(book, Pos { section, offset: start }, Pos { section, offset: end })?;
+                    moments.push(json!({ "index": i, "section": section, "start": start, "end": end, "text": text, "comment": m["comment"] }));
                 }
             }
         }

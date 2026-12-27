@@ -104,7 +104,14 @@ export function sentences(map: TextMap, span: Span, within: Span, lang?: string)
   }
   let start = span.start;
   let end = span.end;
+  // A question in brackets or a quote does not end the sentence around it: (“Really?”) and so on.
+  const parts: { index: number; segment: string }[] = [];
   for (const { index, segment } of segmenter.segment(text)) {
+    const last = parts.at(-1);
+    if (last && /^[\s,;:–—-]*\p{Ll}/u.test(segment) && /[?!.…][”"’'»)\]]+\s*$/.test(last.segment)) last.segment += segment;
+    else parts.push({ index, segment });
+  }
+  for (const { index, segment } of parts) {
     const a = within.start + index;
     const b = a + segment.trimEnd().length;
     if (a <= span.start && span.start < a + segment.length) start = a;

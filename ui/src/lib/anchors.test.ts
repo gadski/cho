@@ -37,6 +37,9 @@ describe('sentences', () => {
   it('covers every sentence it touches', () => {
     expect(grow('A b c. D e f. G h i.', 'c. D')).toBe('A b c. D e f.');
   });
+  it('goes on after a question in brackets', () => {
+    expect(grow('One. Some ask (“Shall we?”) or judge (“Is it?”). Next.', 'ask')).toBe('Some ask (“Shall we?”) or judge (“Is it?”).');
+  });
   it('works in Russian', () => {
     expect(grow('Раз два. Три четыре? Пять.', 'четыре')).toBe('Три четыре?');
   });

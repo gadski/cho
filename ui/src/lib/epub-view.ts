@@ -3,7 +3,7 @@ import { TextMap, type Span } from './anchors';
 import { api, type Highlight, type OpenBook, type Pos, type Section } from './api';
 import { BOOK_FONT, BOOK_FONT_FACES, placeColumn, SIZES, themeCss } from './design';
 import { blockSpan, Pointer } from './pointer';
-import { flash, paint, type BookView, type Shown, type ViewEvents } from './view';
+import { boxOf, flash, paint, type BookView, type Shown, type Spot, type ViewEvents } from './view';
 
 const GAP = 64;
 const TOP = 20;
@@ -18,6 +18,7 @@ type Target = { offset: number } | 'end';
 export class EpubView implements BookView {
   private current: Loaded | null = null;
   private highlights: Highlight[];
+  private marked: Spot | null = null;
   private page = 0;
   private pages = 1;
   private pitch = 1;
@@ -48,7 +49,7 @@ export class EpubView implements BookView {
   }
 
   next() {
-    if (!this.current) return;
+    if (!this.current || this.events.forward()) return;
     if (this.page + 1 < this.pages) this.turn(this.page + 1);
     else if (this.current.section + 1 < this.book.sections.length) void this.show(this.current.section + 1, { offset: 0 });
   }
@@ -78,6 +79,16 @@ export class EpubView implements BookView {
   clearSelection() {
     this.current?.doc.getSelection()?.removeAllRanges();
     this.current?.pointer.report();
+  }
+
+  boxOf(at: Spot) {
+    const c = this.current;
+    return c?.section === at.section ? boxOf(c.map.range(at), this.host.getBoundingClientRect()) : null;
+  }
+
+  mark(at: Spot | null) {
+    this.marked = at;
+    this.paint();
   }
 
   destroy() {
@@ -191,6 +202,7 @@ body { margin: 0 !important; padding: 0 !important; border: 0 !important; width:
 #cho-flow a[href] { color: var(--blue) !important; cursor: pointer; }
 ::selection { background: var(--tint); }
 ::highlight(cho-mark) { background-color: var(--mark); color: var(--mark-ink); }
+::highlight(cho-ask) { background-color: var(--tint); }
 ::highlight(cho-flash) { background-color: var(--blue); color: var(--on-blue); }`;
   }
 
@@ -264,7 +276,7 @@ body { margin: 0 !important; padding: 0 !important; border: 0 !important; width:
   // ---- Input --------------------------------------------------------------------------
 
   private paint() {
-    if (this.current) paint(this.current.win, [this.current], this.highlights);
+    if (this.current) paint(this.current.win, [this.current], this.highlights, this.marked);
   }
 
   private listen({ doc, win }: Loaded) {

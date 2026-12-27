@@ -7,6 +7,8 @@
     close: 'M6 6l12 12M18 6L6 18',
     save: 'M12 4v11M7 10l5 5 5-5M5 20h14',
     search: 'M11 4.500a6.500 6.500 0 1 0 0 13a6.500 6.500 0 1 0 0-13M16 16l4.500 4.500',
+    send: 'M12 19V5M6 11l6-6 6 6',
+    sliders: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',
     back: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',
   };
   export type IconName = keyof typeof PATHS;

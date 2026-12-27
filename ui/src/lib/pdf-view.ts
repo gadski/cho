@@ -6,7 +6,7 @@ import { TextMap, type Span } from './anchors';
 import { api, BOOK_URL, type Book, type Highlight, type OpenBook, type PdfIndex, type Pos } from './api';
 import { MARGIN, placeColumn } from './design';
 import { Pointer } from './pointer';
-import { flash, paint, type BookView, type Shown, type ViewEvents } from './view';
+import { boxOf, flash, paint, type BookView, type Shown, type Spot, type ViewEvents } from './view';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -152,6 +152,7 @@ export class PdfView implements BookView {
   private pdf: PDFDocumentProxy | null = null;
   private pages: Page[] = [];
   private highlights: Highlight[];
+  private marked: Spot | null = null;
   private scroller = document.createElement('div');
   private width = 0;
   private left = 0;
@@ -279,7 +280,7 @@ export class PdfView implements BookView {
   }
 
   private paint() {
-    paint(window, this.pages.flatMap((p) => (p.map ? [{ map: p.map, section: p.index }] : [])), this.highlights);
+    paint(window, this.pages.flatMap((p) => (p.map ? [{ map: p.map, section: p.index }] : [])), this.highlights, this.marked);
   }
 
   /** The page that fills most of the window. */
@@ -325,7 +326,7 @@ export class PdfView implements BookView {
     return node ? page.map.offset(node, 0) : 0;
   }
 
-  next() { this.scroller.scrollBy({ top: this.scroller.clientHeight * 0.9, behavior: 'smooth' }); }
+  next() { if (!this.events.forward()) this.scroller.scrollBy({ top: this.scroller.clientHeight * 0.9, behavior: 'smooth' }); }
   prev() { this.scroller.scrollBy({ top: -this.scroller.clientHeight * 0.9, behavior: 'smooth' }); }
 
   setHighlights(all: Highlight[]) {
@@ -344,6 +345,15 @@ export class PdfView implements BookView {
   clearSelection() {
     document.getSelection()?.removeAllRanges();
     this.pointer.report();
+  }
+
+  boxOf(at: Spot) {
+    return boxOf(this.pages[at.section]?.map?.range(at) ?? null, { x: 0, y: 0 });
+  }
+
+  mark(at: Spot | null) {
+    this.marked = at;
+    this.paint();
   }
 
   destroy() {

@@ -1,6 +1,7 @@
 // Typed access to the Rust core. Inside the app calls go through Tauri; in a plain browser
 // they go to the dev bridge.
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import type { Part } from './assist';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 
@@ -57,6 +58,7 @@ export const api = {
   section: (book: string, section: number) => call<Section>('book.section', { book, section }),
   link: (book: string, section: number, href: string) => call<Pos | null>('book.link', { book, section, href }),
   search: (book: string, query: string) => call<Hit[]>('book.search', { book, query }),
+  parts: (book: string) => call<Part[]>('book.parts', { book }),
   indexPdf: (book: string, index: PdfIndex) => call<null>('pdf.index', { book, ...index }),
   setPosition: (book: string, pos: Pos) => call<null>('reading.position', { book, ...pos }),
   recordReading: (book: string, section: number, start: number, end: number, ms: number) =>

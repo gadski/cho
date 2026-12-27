@@ -3,7 +3,7 @@
 // One click selects the sentence, a double click the word, and a drag exactly what it covers.
 import { sentences, type Span, type TextMap } from './anchors';
 import type { Highlight } from './api';
-import type { Box, Layer, ViewEvents } from './view';
+import { boxOf, type Box, type Layer, type ViewEvents } from './view';
 
 interface Options {
   doc: Document;
@@ -43,7 +43,7 @@ export class Pointer {
     on('pointerup', (e) => this.inBook(e.target) && setTimeout(() => {
       if (!this.shown && !o.doc.getSelection()?.isCollapsed) this.report();
     }));
-    on('keyup', (e) => e.shiftKey && this.report());
+    on('keyup', (e) => e.shiftKey && !(e.target as Element).matches?.('input, textarea') && this.report());
     on('dragstart', (e) => e.preventDefault());
   }
 
@@ -64,7 +64,7 @@ export class Pointer {
     if (!this.o.doc.getSelection()?.isCollapsed) return this.report();
     if (e.detail > 1) return;
     const hit = layer && this.hit(layer, e.clientX, e.clientY);
-    if (hit) return this.o.events.highlight(hit.id, this.box(layer.map.range(hit)!));
+    if (hit) return this.o.events.highlight(hit.id, boxOf(layer.map.range(hit), this.o.origin())!);
     const found = this.offsetAt(e.clientX, e.clientY);
     if (!found) return this.o.blank(e.clientX, e.clientY);
     const old = this.before;
@@ -128,23 +128,12 @@ export class Pointer {
     const text = map.text(span).trim();
     const exact = map.range(span);
     if (!text || !exact) return this.show(null);
-    this.show({ ...span, section }, text, this.box(exact));
+    this.show({ ...span, section }, text, boxOf(exact, this.o.origin()) ?? undefined);
   }
 
   private show(span: (Span & { section: number }) | null, text = '', box?: Box) {
     this.shown = span;
     this.o.events.select(span && box ? { ...span, text, box } : null);
-  }
-
-  private box(range: Range): Box {
-    const { x, y } = this.o.origin();
-    const rects = [...range.getClientRects()].filter((r) => r.width > 0);
-    return {
-      left: Math.min(...rects.map((r) => r.left)) + x,
-      top: Math.min(...rects.map((r) => r.top)) + y,
-      right: Math.max(...rects.map((r) => r.right)) + x,
-      bottom: Math.max(...rects.map((r) => r.bottom)) + y,
-    };
   }
 }
 

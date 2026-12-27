@@ -112,7 +112,7 @@ pub fn knowledge(core: &Core, book: &str, parts: &[Part], page: Page) -> Result<
     }
     let title = tidy(&body[here].title);
     Ok(match read {
-        _ if read == here => ("cho knows everything up to this page".into(), false),
+        _ if read == here => ("cho knows up to this page".into(), false),
         0 => (format!("cho knows only the pages you have read in “{title}”"), true),
         n => (format!("cho knows {n} of the {here} chapters before this one, and “{title}” up to this page"), true),
     })
