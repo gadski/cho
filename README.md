@@ -52,7 +52,19 @@ You need macOS 14.2 or later. The download runs on Apple silicon and Intel, but 
 5. Enter your password, then open cho.
 6. Drop a book on the window.
 
-You do steps 3 to 5 once for each version you download yourself. macOS shows this warning because cho is not registered with Apple, which needs a paid developer account. On macOS 14, skip steps 3 and 4: hold Control, click cho, and choose **Open**. If you would rather not do this, build cho yourself.
+You do steps 3 to 5 once for each version you download yourself. macOS shows this warning because cho is not registered with Apple, which needs a paid developer account. Apple has not checked cho for malware. On macOS 14, skip steps 3 and 4: hold Control, click cho, and choose **Open**.
+
+### Or install it with one command
+
+If you use Terminal, this does the same as steps 1 to 5:
+
+```bash
+curl -fL https://github.com/gadski/cho/releases/latest/download/cho.app.tar.gz | tar -xz -C /Applications && open /Applications/cho.app
+```
+
+It downloads the newest cho from this page, puts it in your Applications folder and opens it. macOS shows no warning, because it gives that warning only for files from a browser or a similar app. That does not mean that Apple has checked cho. The command changes no setting of your Mac.
+
+If you rarely use Terminal, macOS may stop the paste with "Possible malware, Paste blocked". It does so for commands copied from any website. Choose **Paste Anyway** only if you understand the command and trust cho. You can also read the code and [build cho yourself](#build-it-yourself).
 
 ### Update
 

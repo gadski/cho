@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<!-- The picture behind the icons in the window of cho.dmg. render.sh turns it into the PNG files.
+     Finder draws the icons and their names on top, at the places given in window.py. -->
+<style>
+  @import "../../ui/node_modules/@fontsource-variable/literata/opsz.css";
+  @import "../../ui/node_modules/@fontsource-variable/golos-text/wght.css";
+  * { box-sizing: border-box; margin: 0 }
+  body { width: 660px; height: 470px; overflow: hidden; position: relative; color: #1C2028; font: 13px/19px "Golos Text Variable" }
+  svg { position: absolute; inset: 0 }
+  section { position: absolute; top: 308px; width: 244px }
+  .left { left: 52px }
+  .right { left: 364px }
+  h1 { font: 600 19px/25px "Literata Variable"; letter-spacing: -.1px; margin-bottom: 8px }
+  p { color: #596070 }
+  ol { list-style: none; padding: 0 }
+  li { position: relative; padding-left: 24px; margin-bottom: 7px }
+  li::before { counter-increment: step; content: counter(step); position: absolute; left: 0; top: 0; font: 600 15px/19px "Literata Variable"; color: #2F43C8 }
+  ol { counter-reset: step }
+  b { font-weight: 600 }
+  :root:not(.signed) .if-signed, .signed .if-unsigned { display: none }
+</style>
+<script>document.documentElement.className = location.hash.slice(1)</script>
+<body>
+<svg width="660" height="470" viewBox="0 26 660 470">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#C3CDFF"/><stop offset="1" stop-color="#93A5FA"/></linearGradient>
+    <linearGradient id="gutter"><stop stop-color="#1C2028" stop-opacity="0"/><stop offset=".5" stop-color="#1C2028" stop-opacity=".09"/><stop offset="1" stop-color="#1C2028" stop-opacity="0"/></linearGradient>
+    <filter id="soft" x="-10%" y="-20%" width="120%" height="140%"><feGaussianBlur stdDeviation="9"/></filter>
+  </defs>
+  <rect width="660" height="520" fill="url(#sky)"/>
+
+  <!-- The arrow, drawn with cho's highlighter -->
+  <path d="M262 156C296 145 340 141 386 146M365 122C376 131 387 139 399 147C387 154 376 163 367 174" fill="none" stroke="#FFD43B" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- The panda behind the open book, as in the app icon -->
+  <g transform="translate(277 212) scale(2.2)">
+    <g fill="#1C2028"><circle cx="9.5" cy="9.500" r="7"/><circle cx="38.500" cy="9.500" r="7"/></g>
+    <path d="M24 5.500c11.500 0 20 8 20 18.500S35.500 42 24 42 4 34.500 4 24 12.500 5.500 24 5.500Z" fill="#fff" stroke="#1C2028" stroke-width="1.600"/>
+    <g fill="#1C2028"><ellipse cx="15" cy="24.500" rx="5.600" ry="7" transform="rotate(28 15 24.500)"/><ellipse cx="33" cy="24.500" rx="5.600" ry="7" transform="rotate(-28 33 24.500)"/><ellipse cx="24" cy="31" rx="3" ry="2.100"/></g>
+    <g fill="#fff"><circle cx="16.800" cy="22" r="2.300"/><circle cx="33.600" cy="22" r="2.300"/></g>
+    <path d="M20.800 35.200q1.700 1.500 3.200 0q1.500 1.500 3.200 0" fill="none" stroke="#1C2028" stroke-width="1.400" stroke-linecap="round"/>
+  </g>
+  <path d="M330 318C270 296 130 292 24 308V520H636V308C530 292 390 296 330 318Z" fill="#2F43C8" opacity=".35" filter="url(#soft)"/>
+  <path d="M330 326C270 304 122 300 16 317V520H644V317C538 300 390 304 330 326Z" fill="#DDE3FF"/>
+  <path d="M330 322C270 300 126 296 20 312.500V520H640V312.500C534 296 390 300 330 322Z" fill="#F0F2FF"/>
+  <path d="M330 318C270 296 130 292 24 308V520H636V308C530 292 390 296 330 318Z" fill="#fff"/>
+  <path d="M306 311Q318 313 330 318Q342 313 354 311V520H306Z" fill="url(#gutter)"/>
+  <path d="M330 318V520" stroke="#C3CCF2" stroke-width="1.500"/>
+  <g fill="#1C2028"><rect x="292" y="293" width="22" height="26" rx="10.500" transform="rotate(8 303 306)"/><rect x="346" y="293" width="22" height="26" rx="10.500" transform="rotate(-8 357 306)"/></g>
+</svg>
+<div class="if-unsigned">
+<section class="left">
+  <h1>The first time you open it</h1>
+  <p>macOS stops cho and says that Apple could not verify it. That is true: Apple has not checked cho, which has no paid developer account. If you trust it, open it like this.</p>
+</section>
+<section class="right">
+  <ol>
+    <li>In the message, click <b>Done</b>, not Move to Trash.</li>
+    <li>Open <b>System Settings</b>, then <b>Privacy &amp; Security</b>.</li>
+    <li>Scroll down, click <b>Open&nbsp;Anyway</b> and enter your password.</li>
+  </ol>
+</section>
+</div>
+<div class="if-signed">
+<section class="left">
+  <h1>Then open it</h1>
+  <p>cho is in your Applications folder from now on. You can close this window.</p>
+</section>
+<section class="right">
+  <h1>And bring a book</h1>
+  <p>Drop an EPUB or a PDF on the window of cho to start reading.</p>
+</section>
+</div>
