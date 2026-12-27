@@ -34,11 +34,12 @@ export const SIZES = {
 } as const;
 export type Size = keyof typeof SIZES;
 
-/** Free space to the right of the text, for menus and answers. */
-export const MARGIN = 372;
 /** Space between the text and what stands in the margin. */
 export const MARGIN_GAP = 28;
+/** Room at each side of the window for the arrow that turns the page. */
 export const EDGE = 72;
+/** Free space to the right of the text: the gap, a card of 316px, and the arrow with its 14px from the window. */
+export const MARGIN = MARGIN_GAP + 316 + 58;
 
 export const BOOK_FONT = '"Literata Variable", Georgia, serif';
 export const UI_FONT = '"Golos Text Variable", system-ui, sans-serif';
