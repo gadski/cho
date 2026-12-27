@@ -501,12 +501,25 @@ name = "cho"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "cho-ai",
  "cho-core",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
+]
+
+[[package]]
+name = "cho-ai"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cho-core",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -535,6 +548,7 @@ name = "cho-dev-bridge"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "cho-ai",
  "cho-core",
  "serde_json",
  "tiny_http",

@@ -1,10 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use cho_ai::{AiError, Assistant};
 use cho_core::{api, Core};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::http::Response;
+use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
@@ -16,6 +18,14 @@ struct Opened(Mutex<Vec<PathBuf>>);
 #[tauri::command(async)]
 fn call(core: State<'_, Arc<Core>>, method: String, params: Value) -> Result<Value, String> {
     api::call(&core, &method, params).map_err(|e| format!("{e:#}"))
+}
+
+/// Talks to the assistant. Text goes through the channel while it is written.
+#[tauri::command(async)]
+fn assist(assistant: State<'_, Arc<Assistant>>, method: String, params: Value, on: Channel<Value>) -> Result<Value, AiError> {
+    assistant.call(&method, params, &mut |event| {
+        let _ = on.send(event);
+    })
 }
 
 #[tauri::command(async)]
@@ -64,7 +74,9 @@ fn main() {
                 Some(dir) => PathBuf::from(dir),
                 None => app.path().app_data_dir()?,
             };
-            app.manage(Arc::new(Core::open(&dir, "book://localhost")?));
+            let core = Arc::new(Core::open(&dir, "book://localhost")?);
+            app.manage(Assistant::open(core.clone(), &dir)?);
+            app.manage(core);
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol("book", |ctx, request, responder| {
@@ -84,7 +96,7 @@ fn main() {
                 responder.respond(response);
             });
         })
-        .invoke_handler(tauri::generate_handler![call, pick_books, save_text, take_opened, open_url])
+        .invoke_handler(tauri::generate_handler![call, assist, pick_books, save_text, take_opened, open_url])
         .build(tauri::generate_context!())
         .expect("cho could not start");
 

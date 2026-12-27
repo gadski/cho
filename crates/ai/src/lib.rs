@@ -1,0 +1,319 @@
+//! The assistant: explains and translates passages, talks about the book, prepares chapters.
+//!
+//! Everything goes through [`Assistant::call`], which hands over text while it arrives and
+//! returns the finished result. `docs/ARCHITECTURE.md` lists the methods.
+
+mod chapters;
+mod chat;
+pub mod claude;
+mod prompts;
+mod reading;
+mod store;
+
+pub use claude::AiError;
+
+use claude::{lock, Claude, Done, Result, Spec, Stop, Talk};
+use cho_core::store::Part;
+use cho_core::{Core, Pos};
+use prompts::esc;
+use reading::Page;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use store::{Quote, Store};
+
+/// Receives `{"text": …}` while an answer is written, `{"reset": true}` when it starts again
+/// from the beginning, and `{"next": true}` when a second answer follows the first.
+pub type Out<'a> = &'a mut dyn FnMut(Value);
+
+type Slot = Arc<Mutex<Option<Talk>>>;
+
+const SETTINGS: &str = "assistant";
+/// Processes that nobody talked to for this long are closed. Chats are resumed from disk.
+const IDLE: Duration = Duration::from_secs(600);
+/// The passage process forgets what it said after this many requests.
+const PASSAGE_TURNS: u32 = 20;
+const LONGEST_PASSAGE: usize = 8000;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Settings {
+    pub model: String,
+    pub translate_to: String,
+    pub explain_in: String,
+    /// Whether the charm shows itself and its comments.
+    pub charm: bool,
+    /// Whether chapters are prepared without being asked.
+    pub prepare: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            model: "claude-opus-5-6".into(),
+            translate_to: "Russian".into(),
+            explain_in: "English".into(),
+            charm: true,
+            prepare: true,
+        }
+    }
+}
+
+pub struct Assistant {
+    core: Arc<Core>,
+    store: Store,
+    claude: Arc<Claude>,
+    /// Running conversations: `passage`, `chat:<book>` and `debate:<chapter hash>`.
+    talks: Mutex<HashMap<String, Slot>>,
+    /// Requests that can be stopped, by the id the web view gave them.
+    jobs: Mutex<HashMap<String, Arc<Stop>>>,
+    parts: Mutex<HashMap<String, Arc<Vec<Part>>>>,
+    preparing: Mutex<HashSet<String>>,
+    failed: Mutex<HashMap<String, (AiError, Instant)>>,
+}
+
+fn arg<T: DeserializeOwned>(params: &Value, name: &str) -> Result<T> {
+    serde_json::from_value(params[name].clone()).map_err(|e| AiError::other(format!("Bad value for {name}: {e}")))
+}
+
+impl Assistant {
+    /// `dir` is the library's folder.
+    pub fn open(core: Arc<Core>, dir: &Path) -> anyhow::Result<Arc<Self>> {
+        let this = Arc::new(Assistant {
+            core,
+            store: Store::open(dir)?,
+            claude: Arc::new(Claude::new(dir.join("claude"))),
+            talks: Mutex::default(),
+            jobs: Mutex::default(),
+            parts: Mutex::default(),
+            preparing: Mutex::default(),
+            failed: Mutex::default(),
+        });
+        let weak = Arc::downgrade(&this);
+        std::thread::spawn(move || {
+            while let Some(this) = weak.upgrade() {
+                this.close_idle();
+                drop(this);
+                std::thread::sleep(Duration::from_secs(60));
+            }
+        });
+        Ok(this)
+    }
+
+    pub fn call(self: &Arc<Self>, method: &str, p: Value, out: Out) -> Result<Value> {
+        let id = arg::<Option<String>>(&p, "job")?;
+        let stop = Arc::new(Stop::default());
+        if let Some(id) = &id {
+            lock(&self.jobs).insert(id.clone(), stop.clone());
+        }
+        let result = self.dispatch(method, &p, &stop, out);
+        if let Some(id) = &id {
+            lock(&self.jobs).remove(id);
+        }
+        result
+    }
+
+    fn dispatch(self: &Arc<Self>, method: &str, p: &Value, stop: &Stop, out: Out) -> Result<Value> {
+        let book = || arg::<String>(p, "book");
+        Ok(match method {
+            "status" => {
+                let error = self.claude.check(arg::<Option<bool>>(p, "fresh")?.unwrap_or(false)).err();
+                json!({ "error": error, "settings": self.settings()?, "limits": self.claude.limits() })
+            }
+            "settings" => json!(self.change_settings(&p["change"])?),
+            "stop" => {
+                if let Some(stop) = lock(&self.jobs).get(&arg::<String>(p, "id")?).cloned() {
+                    stop.press();
+                }
+                Value::Null
+            }
+            "open" => {
+                lock(&self.parts).remove(&book()?);
+                let this = self.clone();
+                std::thread::spawn(move || this.warm_up());
+                Value::Null
+            }
+            "forget" => {
+                self.end_chat_session(&book()?)?;
+                Value::Null
+            }
+
+            "passage" => {
+                let range = (arg(p, "section")?, arg(p, "start")?, arg(p, "end")?);
+                self.passage(&book()?, &arg::<String>(p, "task")?, range, arg(p, "page")?, stop, out)?
+            }
+
+            "chat.list" => self.chat_list(&book()?, arg(p, "page")?)?,
+            "chat.ask" => json!(self.ask(&serde_json::from_value(p.clone()).map_err(|e| AiError::other(e.to_string()))?, stop, out)?),
+            "chat.tell" => json!(self.tell(&book()?, arg(p, "page")?, arg(p, "message")?, stop, out)?),
+            "chat.clear" => {
+                self.clear_chat(&book()?)?;
+                Value::Null
+            }
+
+            "follow" => self.follow(&book()?, arg(p, "page")?)?,
+            "chapter.get" => self.chapter(&book()?, arg(p, "part")?)?,
+            "chapter.prepare" => {
+                self.prepare(&book()?, arg(p, "part")?)?;
+                self.chapter(&book()?, arg(p, "part")?)?
+            }
+            "points.edit" => self.edit_point(&book()?, arg(p, "part")?, &arg::<String>(p, "id")?, &arg::<String>(p, "text")?)?,
+            "points.debate" => self.debate(&book()?, arg(p, "part")?, &arg::<String>(p, "id")?, &arg::<String>(p, "text")?, arg(p, "said")?, stop)?,
+            "points.accept" => self.accept(&book()?, arg(p, "part")?, arg(p, "edits")?)?,
+            "points.undo" => self.undo(&book()?, arg(p, "part")?)?,
+            "quiz.record" => {
+                let (question, answer, verdict): (String, String, String) = (arg(p, "question")?, arg(p, "answer")?, arg(p, "verdict")?);
+                self.store.save_quiz_answer(&book()?, &self.part(&book()?, arg(p, "part")?)?.text_hash, &question, &answer, &verdict)?;
+                Value::Null
+            }
+            "quiz.grade" => self.grade(&book()?, arg(p, "part")?, &arg::<String>(p, "answer")?, stop)?,
+            "moment.shown" => {
+                self.store.moment_shown(&book()?, &self.part(&book()?, arg(p, "part")?)?.text_hash, arg(p, "index")?, arg(p, "opened")?)?;
+                Value::Null
+            }
+            _ => return Err(AiError::other(format!("Unknown method {method}"))),
+        })
+    }
+
+    // ---- Settings ----------------------------------------------------------------------
+
+    pub fn settings(&self) -> Result<Settings> {
+        Ok(self.core.setting(SETTINGS)?.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default())
+    }
+
+    fn change_settings(&self, change: &Value) -> Result<Settings> {
+        let old = self.settings()?;
+        let mut all = json!(old);
+        for (k, v) in change.as_object().into_iter().flatten() {
+            all[k] = v.clone();
+        }
+        let new: Settings = serde_json::from_value(all).map_err(|e| AiError::other(e.to_string()))?;
+        self.core.set_setting(SETTINGS, &json!(new))?;
+        if new.model != old.model {
+            // Running requests keep their process and finish.
+            lock(&self.talks).clear();
+        }
+        Ok(new)
+    }
+
+    // ---- Processes ---------------------------------------------------------------------
+
+    fn slot(&self, name: &str) -> Slot {
+        lock(&self.talks).entry(name.to_string()).or_default().clone()
+    }
+
+    fn close_idle(&self) {
+        lock(&self.talks).retain(|_, slot| match slot.try_lock() {
+            Ok(talk) => talk.as_ref().is_some_and(|t| t.used.elapsed() < IDLE),
+            Err(_) => true, // In the middle of an answer.
+        });
+    }
+
+    /// Starts the process for passages, so the first request does not wait for it.
+    fn warm_up(&self) {
+        let slot = self.slot("passage");
+        let mut talk = lock(&slot);
+        if talk.is_none() {
+            *talk = self.open_passage().ok();
+        }
+    }
+
+    fn open_passage(&self) -> Result<Talk> {
+        let model = self.settings()?.model;
+        self.claude.open(&Spec {
+            model: &model, effort: "low", system: prompts::PASSAGE,
+            schema: None, resume: None, fork: false, persist: false,
+        })
+    }
+
+    /// One question with a JSON answer, in a process of its own.
+    fn once(&self, system: &str, schema: &Value, effort: &str, text: &str, stop: &Stop) -> Result<(Value, String)> {
+        let model = self.settings()?.model;
+        let spec = Spec { model: &model, effort, system, schema: Some(schema), resume: None, fork: false, persist: false };
+        let done: Done = match self.claude.open(&spec)?.turn(text, stop, &mut |_| {}) {
+            Err(AiError::Ended { .. }) => self.claude.open(&spec)?.turn(text, stop, &mut |_| {}),
+            other => other,
+        }?;
+        Ok((done.json.ok_or_else(|| AiError::other("The answer had no usable content"))?, model))
+    }
+
+    // ---- Book --------------------------------------------------------------------------
+
+    fn parts(&self, book: &str) -> Result<Arc<Vec<Part>>> {
+        if let Some(parts) = lock(&self.parts).get(book) {
+            return Ok(parts.clone());
+        }
+        let parts = Arc::new(self.core.parts(book)?);
+        lock(&self.parts).insert(book.to_string(), parts.clone());
+        Ok(parts)
+    }
+
+    fn part(&self, book: &str, index: usize) -> Result<Part> {
+        self.parts(book)?.get(index).cloned().ok_or_else(|| AiError::other("This chapter does not exist"))
+    }
+
+    // ---- Passages ----------------------------------------------------------------------
+
+    /// Explains or translates a passage. The same passage is answered from the store.
+    fn passage(&self, book: &str, task: &str, (section, start, end): (usize, usize, usize), page: Page, stop: &Stop, out: Out) -> Result<Value> {
+        let settings = self.settings()?;
+        let language = match task {
+            "translate" => settings.translate_to,
+            "explain" => settings.explain_in,
+            _ => return Err(AiError::other("Unknown task")),
+        };
+        let at = |offset| Pos { section, offset };
+        let text = self.core.text(book, at(start), at(end))?.trim().to_string();
+        if text.is_empty() || text.len() > LONGEST_PASSAGE {
+            return Err(AiError::other(if text.is_empty() { "There is no text here" } else { "This passage is too long. Select a shorter one." }));
+        }
+        let quote = Quote { section, start, end, text };
+        if let Some(answer) = self.store.answer(book, task, &language, &quote.text)? {
+            return Ok(json!({ "text": answer, "stopped": false }));
+        }
+
+        let info = self.core.book(book)?;
+        // Nothing past the page on screen, which the reader has not seen.
+        let after = if page.section == section && end <= page.end { (end + 300).min(page.end) } else { end };
+        let before = self.core.text(book, at(start.saturating_sub(600)), at(start))?;
+        let after = self.core.text(book, at(end), at(after))?;
+        let chapters = self.core.chapters(book)?;
+        let chapter = cho_core::store::chapter_at(&chapters, at(start)).map(|c| c.title.as_str()).unwrap_or_default();
+        let message = format!(
+            "<book>{}, {}. Chapter: {}</book>\n<around>{}[the selection]{}</around>\n<selection>{}</selection>\n<task>{task}, in {}</task>",
+            esc(&info.title), esc(&info.author), esc(chapter), esc(&before), esc(&after), esc(&quote.text), esc(&language),
+        );
+
+        let slot = self.slot("passage");
+        let mut talk = lock(&slot);
+        let mut again = false;
+        let done = loop {
+            if talk.as_mut().is_some_and(|t| !t.alive() || t.turns >= PASSAGE_TURNS) {
+                *talk = None;
+            }
+            let open = match talk.as_mut() {
+                Some(open) => open,
+                None => talk.insert(self.open_passage()?),
+            };
+            match open.turn(&message, stop, &mut |text| out(json!({ "text": text }))) {
+                Ok(done) => break done,
+                Err(e) => {
+                    *talk = None;
+                    if again || !matches!(e, AiError::Ended { .. }) {
+                        return Err(e);
+                    }
+                    again = true;
+                    out(json!({ "reset": true }));
+                }
+            }
+        };
+        if !done.stopped {
+            self.store.save_answer(book, task, &language, &quote, done.text.trim())?;
+        }
+        Ok(json!({ "text": done.text.trim(), "stopped": done.stopped }))
+    }
+}
