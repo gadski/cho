@@ -17,8 +17,10 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-26
-    timeout-minutes: 60
+    # GitHub is short of Apple silicon machines and cancels jobs that wait too long for one.
+    # Its Intel machines are free sooner, and build the same app for both kinds of Mac.
+    runs-on: macos-26-intel
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,42 +41,54 @@ jobs:
       - name: Build the app and its disk image
         run: ui/node_modules/.bin/tauri build --target universal-apple-darwin --bundles app,dmg -- --locked
 
-      - name: Take the app out of the disk image, as a reader would
-        run: |
-          cp target/universal-apple-darwin/release/bundle/dmg/*.dmg cho.dmg
-          hdiutil attach cho.dmg -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg"
-          ditto "$RUNNER_TEMP/dmg/cho.app" "$RUNNER_TEMP/cho.app"
-          hdiutil detach "$RUNNER_TEMP/dmg"
-          codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/cho.app"
-          lipo "$RUNNER_TEMP/cho.app/Contents/MacOS/cho" -verify_arch arm64 x86_64
-
-      - name: Check that it starts on Apple silicon and Intel
-        run: |
-          mkdir screenshots
-          for arch in arm64 x86_64; do
-            export CHO_DATA="$RUNNER_TEMP/data-$arch"
-            arch "-$arch" "$RUNNER_TEMP/cho.app/Contents/MacOS/cho" &
-            app=$!
-            sleep 20
-            kill -0 "$app"
-            test -f "$CHO_DATA/cho.db"
-            screencapture -x "screenshots/$arch.png"
-            kill "$app"
-            wait "$app" || true
-          done
-
+      - run: mv target/universal-apple-darwin/release/bundle/dmg/*.dmg cho.dmg
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cho
           path: cho.dmg
           if-no-files-found: error
+
+  start:
+    name: start on ${{ matrix.mac }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { mac: Apple silicon, runner: macos-26, arch: arm64 }
+          - { mac: Intel, runner: macos-26-intel, arch: x86_64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cho
+      - name: Take the app out of the disk image, as a reader would
+        run: |
+          hdiutil attach cho.dmg -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg"
+          ditto "$RUNNER_TEMP/dmg/cho.app" cho.app
+          hdiutil detach "$RUNNER_TEMP/dmg"
+          codesign --verify --deep --strict --verbose=2 cho.app
+          lipo cho.app/Contents/MacOS/cho -verify_arch arm64 x86_64
+      - name: Check that it starts
+        env:
+          CHO_DATA: ${{ runner.temp }}/library
+        run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          cho.app/Contents/MacOS/cho &
+          app=$!
+          sleep 20
+          kill -0 "$app"
+          test -f "$CHO_DATA/cho.db"
+          screencapture -x screen.png
+          kill "$app"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: screenshots
-          path: screenshots
+          name: screen-${{ matrix.arch }}
+          path: screen.png
 
   release:
-    needs: build
+    needs: [build, start]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
