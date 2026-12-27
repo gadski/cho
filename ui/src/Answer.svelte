@@ -111,10 +111,15 @@
   </header>
   <div class="body">
     {#if (strip && !meaning) || kind === 'ask'}<p class="quote mute">{at.text}</p>{/if}
-    {#if meaning}<Meaning {meaning} few={strip ? 2 : 4} {say} /><h3>In this sentence</h3>{/if}
-    {#if error}<Problem {error} retry={load} />
-    {:else if answer}<div aria-live="polite"><Prose text={answer} /></div>
-    {:else if writing}<p class="mute" role="status">cho is thinking</p>{/if}
+    <div class={['about', meaning && 'word']}>
+      {#if meaning}<Meaning {meaning} few={strip ? 2 : 4} {say} />{/if}
+      <div>
+        {#if meaning}<h3>In this sentence</h3>{/if}
+        {#if error}<Problem {error} retry={load} />
+        {:else if answer}<div aria-live="polite"><Prose text={answer} /></div>
+        {:else if writing}<p class="mute" role="status">cho is thinking</p>{/if}
+      </div>
+    </div>
     <Messages {talk} messages={thread} owner={key} quotes={false} tell={(m) => void run(() => talk.tell(key, page(), m))} />
     {#if askError}<Problem error={askError} retry={retry ?? undefined} />{/if}
   </div>
@@ -133,9 +138,14 @@
   header .btn { min-height: 30px; padding: 0 8px; font-weight: 400; color: var(--mute); }
   header .btn.icon { width: 30px; padding: 0; }
   .body { overflow: auto; display: flex; flex-direction: column; gap: 14px; min-height: 0; margin-right: -8px; padding-right: 8px; }
-  .body:not(:has(> *)) { display: none; }
-  h3 { margin: 0 0 -8px; font: 500 13px/18px var(--ui-font); color: var(--mute); }
+  .about:not(:has(> div > *)) { display: none; }
+  .body:not(:has(> :not(.about))):has(> .about:not(:has(> div > *))) { display: none; }
+  .about { display: flex; flex-direction: column; gap: 14px; }
+  h3 { margin: 0 0 6px; font: 500 13px/18px var(--ui-font); color: var(--mute); }
   .quote { font: 400 14px/21px var(--book-font); display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; flex: none; }
   .more { align-self: flex-start; color: var(--mute); font-weight: 400; margin: -4px 0 -6px -12px; }
+  /* The page is low here, so the two stand side by side. */
+  .strip .word { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  .strip .word > :global(section) { border: 0; padding: 0; }
   .strip { width: min(620px, calc(100vw - var(--side) - 24px)); max-height: 46vh; }
 </style>
