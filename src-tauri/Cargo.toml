@@ -18,6 +18,9 @@ tauri-plugin-opener = "2"
 # Uses the TLS of the Mac, like the assistant does.
 tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["native-tls", "system-proxy", "zip"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSDictionary", "NSObject", "NSString", "NSUserDefaults", "NSValue"] }
+
 [features]
 # Makes an app that updates itself as soon as it starts. Only for the test in mac-app.yml.
 rehearse-update = []

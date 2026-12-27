@@ -509,6 +509,7 @@ dependencies = [
  "anyhow",
  "cho-ai",
  "cho-core",
+ "objc2-foundation",
  "serde_json",
  "tauri",
  "tauri-build",

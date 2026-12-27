@@ -72,10 +72,23 @@ fn keychain() -> Keychain {
     Keychain(if std::env::var_os("CHO_DATA").is_some() { "cho test" } else { "cho" }.into())
 }
 
+/// Keeps macOS from changing words while the reader types. The web view reads this setting once, when it
+/// is created. It is only a default: "Correct Spelling Automatically" in the menu of a text field still works.
+#[cfg(target_os = "macos")]
+fn no_autocorrect() {
+    use objc2_foundation::{ns_string, NSDictionary, NSNumber, NSUserDefaults};
+    let off = NSNumber::new_bool(false);
+    let defaults = NSDictionary::from_slices(&[ns_string!("WebAutomaticSpellingCorrectionEnabled")], &[off.as_ref()]);
+    // SAFETY: the values are numbers, which user defaults can hold.
+    unsafe { NSUserDefaults::standardUserDefaults().registerDefaults(&defaults) };
+}
+
 fn main() {
     if std::env::args_os().nth(1).is_some_and(|arg| arg == update::TAKE_KEY) {
         std::process::exit(update::take_key());
     }
+    #[cfg(target_os = "macos")]
+    no_autocorrect();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
