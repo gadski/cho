@@ -20,6 +20,11 @@ export class Conversation {
   ahead = $state(false);
   pending = $state<Pending | null>(null);
 
+  /** True from a question until its answer starts, for one owner or for any. */
+  thinking(owner?: string): boolean {
+    return !!this.pending && (!owner || this.pending.owner === owner) && !this.pending.answers.at(-1);
+  }
+
   constructor(readonly book: string) {}
 
   async load(page: Page) {

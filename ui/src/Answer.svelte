@@ -20,15 +20,15 @@
   import Ask from './Ask.svelte';
   import Icon from './Icon.svelte';
   import Messages from './Messages.svelte';
-  import Moth from './Moth.svelte';
+  import Panda from './Panda.svelte';
   import Problem from './Problem.svelte';
   import Prose from './Prose.svelte';
 
-  let { card, talk, page, strip, style, tall = $bindable(0), close, chat, copy }: {
+  let { card, talk, page, strip, style, tall = $bindable(0), thinking = $bindable(false), close, chat, copy }: {
     card: Card; talk: Conversation; page: () => Page;
     /** Under the page instead of in the margin. */
     strip: boolean;
-    style: string; tall?: number;
+    style: string; tall?: number; thinking?: boolean;
     close: () => void; chat: () => void; copy: (text: string) => void;
   } = $props();
 
@@ -45,7 +45,7 @@
   let job = '';
 
   const thread = $derived(talk.messages.filter((m) => mine.includes(m.id)));
-  const busy = $derived(writing || talk.pending?.owner === key);
+  $effect(() => { thinking = (writing && !answer) || talk.thinking(key); });
 
   async function load() {
     if (kind !== 'translate' && kind !== 'explain') return;
@@ -92,7 +92,7 @@
 
 <aside class={['card answer', strip && 'strip']} {style} aria-label="Answer from cho" bind:clientHeight={tall}>
   <header>
-    {#if strip}<Moth size={26} {busy} />{/if}
+    {#if strip}<Panda size={30} mood={thinking ? 'thinking' : 'comment'} />{/if}
     <b>{TITLES[kind]}</b>
     {#if answer && !writing}<button class="btn" onclick={() => copy(answer)}>Copy</button>{/if}
     <button class="btn icon" aria-label="Close" onclick={close}><Icon name="close" size={16} /></button>
@@ -112,9 +112,9 @@
 </aside>
 
 <style>
-  .answer { position: fixed; z-index: 6; width: 316px; padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 10px; max-height: calc(100vh - 140px); }
-  header { display: flex; align-items: center; gap: 4px; min-height: 36px; padding-left: 44px; }
-  .strip header { padding-left: 0; gap: 10px; }
+  .answer { position: fixed; z-index: 6; width: 316px; padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 10px; max-height: calc(100vh - 174px); }
+  header { display: flex; align-items: center; gap: 4px; min-height: 36px; }
+  .strip header { gap: 10px; }
   header b { flex: 1; font: 600 14px/20px var(--ui-font); color: var(--blue); }
   header .btn { min-height: 30px; padding: 0 8px; font-weight: 400; color: var(--mute); }
   header .btn.icon { width: 30px; padding: 0; }

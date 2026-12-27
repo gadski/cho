@@ -6,7 +6,7 @@
   import AssistSettings from './AssistSettings.svelte';
   import Icon from './Icon.svelte';
   import Messages from './Messages.svelte';
-  import Moth from './Moth.svelte';
+  import Panda from './Panda.svelte';
   import Problem from './Problem.svelte';
 
   let { talk, page, settings, quote = $bindable(), change, close, show, markRead }: {
@@ -70,7 +70,7 @@
 
 <aside class="chat" aria-label="Discuss the book">
   <header>
-    <Moth size={28} busy={!!talk.pending} />
+    <Panda size={28} mood={talk.thinking() ? 'thinking' : 'comment'} />
     <b>{options ? 'Settings for cho' : 'Discuss the book'}</b>
     <button class={['btn icon', options && 'on']} aria-label="Settings for cho" aria-pressed={options} onclick={() => (options = !options)}><Icon name="sliders" /></button>
     <button class="btn icon" aria-label="Close" onclick={close}><Icon name="close" /></button>

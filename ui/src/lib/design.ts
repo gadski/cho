@@ -9,16 +9,19 @@ export const THEMES = {
     page: '#F7F8F6', desk: '#ECEFED', card: '#FFFFFF', ink: '#1C2028', mute: '#596070',
     line: '#DADEDD', 'line-strong': '#BCC2C6', mark: '#FFE066', 'mark-ink': '#1C2028',
     blue: '#2F43C8', 'on-blue': '#FFFFFF', tint: '#E6EAFB',
+    'panda-dark': '#1C2028', 'panda-face': '#FFFFFF', 'panda-leaf': '#4F8F45',
   },
   sepia: {
     page: '#F1E7D3', desk: '#E7DBC3', card: '#FAF3E4', ink: '#33291C', mute: '#6A5A43',
     line: '#DCCDB0', 'line-strong': '#BBA988', mark: '#F7CF52', 'mark-ink': '#2A2114',
     blue: '#2C3FA8', 'on-blue': '#FFFFFF', tint: '#DFDDE3',
+    'panda-dark': '#33291C', 'panda-face': '#FFFBF0', 'panda-leaf': '#5C8A3C',
   },
   dark: {
     page: '#15171C', desk: '#101216', card: '#1D2027', ink: '#D3D6DC', mute: '#989FAD',
     line: '#2B2F38', 'line-strong': '#454B57', mark: '#5E5010', 'mark-ink': '#FFF1B8',
     blue: '#A9B5FF', 'on-blue': '#12141A', tint: '#232946',
+    'panda-dark': '#626C80', 'panda-face': '#ECEEF4', 'panda-leaf': '#7DB870',
   },
 } as const;
 export type Theme = keyof typeof THEMES;

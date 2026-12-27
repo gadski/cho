@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Message, Quote } from './lib/assist';
   import type { Conversation } from './lib/conversation.svelte';
-  import Moth from './Moth.svelte';
+  import Panda from './Panda.svelte';
   import Prose from './Prose.svelte';
 
   let { talk, messages, owner, tell, show, quotes = true }: {
@@ -36,7 +36,7 @@
   {#if pending.question !== null}{@render question(pending.question, pending.quote)}{/if}
   {#each pending.answers as text, i (i)}
     {#if text}<div class="cho"><Prose {text} /></div>
-    {:else}<div class="wait" role="status"><Moth size={26} busy />cho is thinking</div>{/if}
+    {:else}<div class="wait" role="status"><Panda size={30} mood="thinking" />cho is thinking</div>{/if}
   {/each}
 {/if}
 

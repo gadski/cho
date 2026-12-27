@@ -5,7 +5,7 @@
   import { takeFocus } from './lib/focus';
   import Ask from './Ask.svelte';
   import Icon from './Icon.svelte';
-  import Moth from './Moth.svelte';
+  import Panda from './Panda.svelte';
   import Problem from './Problem.svelte';
 
   let { book, part, marked, next, back, show }: {
@@ -149,7 +149,7 @@
       {#if debate?.id === p.id}
         <div class="debate" bind:this={talkBox}>
           {#each debate.said as s, i (i)}<p class={s.who === 'reader' ? 'said' : ''}>{s.text}</p>{/each}
-          {#if debate.busy}<p class="wait" role="status"><Moth size={26} busy />cho is thinking</p>{/if}
+          {#if debate.busy}<p class="wait" role="status"><Panda size={30} mood="thinking" />cho is thinking</p>{/if}
           {#each debate.edits as e, i (i)}
             <div class="offer">
               {#if e.op === 'add'}<small class="mute">Add below it</small><p>{#if e.basis === 'reader_view'}{@render you()} {/if}{e.claim}</p>
@@ -187,7 +187,7 @@
     {#if chapter?.status === 'preparing'}
       <div class="notice">
         <h1>{chapter.title}</h1>
-        <p class="wait" role="status"><Moth size={32} busy />cho is still preparing the main points and a quiz. This takes about half a minute, and you can read on.</p>
+        <p class="wait" role="status"><Panda size={30} mood="thinking" />cho is still preparing the main points and a quiz. This takes about half a minute, and you can read on.</p>
       </div>
     {:else if chapter?.status === 'none'}
       <div class="notice">
@@ -239,7 +239,7 @@
           <span class="mute">Question {count} of {count}, in your own words</span>
           <h2 class="question">{chapter.open?.question}</h2>
           <textarea rows="4" aria-label="Your answer" placeholder="One or two sentences are enough, in any language" readonly={quiz.checking || !!quiz.result} bind:value={quiz.answer} onkeydown={(e) => e.stopPropagation()}></textarea>
-          {#if quiz.checking}<p class="wait" role="status"><Moth size={26} busy />cho is reading your answer</p>
+          {#if quiz.checking}<p class="wait" role="status"><Panda size={30} mood="thinking" />cho is reading your answer</p>
           {:else if quiz.result}
             <div class="debate"><b>{VERDICTS[quiz.result.verdict]}</b><p>{quiz.result.feedback}</p></div>
             <div class="row">

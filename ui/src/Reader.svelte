@@ -14,7 +14,7 @@
   import ChapterEnd from './ChapterEnd.svelte';
   import Chat from './Chat.svelte';
   import Icon from './Icon.svelte';
-  import Moth from './Moth.svelte';
+  import Panda, { PANDA_RATIO, type Mood } from './Panda.svelte';
   import Note from './Note.svelte';
 
   let { id, at, style, chosen, setStyle, library, allHighlights }: {
@@ -51,6 +51,7 @@
   let parts = $state.raw<Part[]>([]);
   let card = $state.raw<Card | null>(null);
   let cardTall = $state(0);
+  let cardThinking = $state(false);
   let chat = $state(false);
   let quote = $state.raw<Quote | null>(null);
   let following = $state.raw<Follow | null>(null);
@@ -222,6 +223,7 @@
   function openCard(kind: Card['kind'], at: Quote, box: Box, comment?: string) {
     card = { key: `card-${++cards}`, kind, at, box, comment };
     cardTall = 0;
+    cardThinking = false;
     active = null;
     moment = null;
   }
@@ -351,26 +353,37 @@
   }
 
   const STRIP = 'left:calc((100vw - var(--side)) / 2);bottom:10px;transform:translateX(-50%)';
-  const topOf = (box: Box, tall: number) => Math.min(Math.max(box.top - 8, 64), Math.max(64, height - tall - 72));
+  /** Answers stay this far down, so that the panda fits above them. */
+  const CARD_TOP = 102;
+  const topOf = (box: Box, tall: number, least = 64) => Math.min(Math.max(box.top - 8, least), Math.max(least, height - tall - 72));
   /** Beside the sentence when there is a margin, else in the strip under the page. */
-  function beside(box: Box, tall: number): string {
+  function beside(box: Box, tall: number, least?: number): string {
     if (!place || place.margin === null) return STRIP;
-    return `left:${place.margin + MARGIN_GAP}px;top:${topOf(box, tall)}px`;
+    return `left:${place.margin + MARGIN_GAP}px;top:${topOf(box, tall, least)}px`;
   }
   const strip = $derived(place?.margin === null);
 
-  /** The charm rests low in the margin, and flies to its sentence or to the open card. */
-  const perch = $derived.by(() => {
-    if (!place) return '';
-    const low = height - 128;
-    if (place.margin === null) return `left:${width - (chat ? side : 0) - 62}px;top:${low}px`;
-    const left = place.margin + MARGIN_GAP;
-    if (card) return `left:${left + 4}px;top:${topOf(card.box, cardTall) + 6}px`;
-    if (moment) return `left:${left - 8}px;top:${Math.max(60, (moment.box.top + moment.box.bottom) / 2 - 24)}px`;
-    return `left:${left - 8}px;top:${low}px`;
-  });
   /** A wide window makes room for the chat. A narrow one lets it cover the page. */
   const side = $derived(chat && width >= 900 ? 392 : 0);
+
+  /** The panda rests low in the margin, and sits by its sentence or on the edge of the open card. */
+  const panda = $derived.by((): { mood: Mood; size: number; style: string } => {
+    const mood: Mood = card ? (cardThinking ? 'thinking' : 'open') : moment ? 'comment' : 'rest';
+    const size = { rest: 32, comment: 34, thinking: 30, open: 44 }[mood];
+    if (!place) return { mood, size, style: '' };
+    const low = height - 128;
+    if (place.margin === null) return { mood, size, style: `left:${width - (chat ? side : 0) - 66}px;top:${low}px` };
+    const left = place.margin + MARGIN_GAP;
+    if (card) {
+      // The paws hang over the edge. Without them the chin rests on it.
+      const above = size * PANDA_RATIO - (mood === 'open' ? 6 : 1);
+      return { mood, size, style: `left:${left + 14}px;top:${topOf(card.box, cardTall, CARD_TOP) - above}px;width:${size}px;height:${size * PANDA_RATIO}px` };
+    }
+    if (moment) return { mood, size, style: `left:${left - 8}px;top:${Math.max(60, (moment.box.top + moment.box.bottom) / 2 - 29)}px` };
+    return { mood, size, style: `left:${left - 8}px;top:${low}px` };
+  });
+  /** Changes when the panda takes another place, where it rises. */
+  const perch = $derived(`${side} ${card ? card.key : moment ? `${moment.part}.${moment.moment.index}` : ''}`);
 
   // ---- Life cycle -----------------------------------------------------------------------
 
@@ -545,7 +558,7 @@
 
 {#if card}
   {#key card.key}
-    <Answer {card} {talk} {page} {strip} style={beside(card.box, cardTall)} bind:tall={cardTall} {copy}
+    <Answer {card} {talk} {page} {strip} style={beside(card.box, cardTall, CARD_TOP)} bind:tall={cardTall} bind:thinking={cardThinking} {copy}
       close={() => { card = null; view?.clearSelection(); }} chat={() => { card = null; chat = true; }} />
   {/key}
 {:else if selected}
@@ -574,9 +587,9 @@
 {/if}
 
 {#if settings?.charm && place && !status && !(chat && strip) && !(card && strip)}
-  <button class={['charm', moment && 'glow', (moment || card) && 'awake']} style={perch}
+  <button class={['charm', panda.mood]} style={panda.style}
     aria-label={moment ? 'cho has a comment on this page' : 'Discuss the book'} onclick={touchCharm}>
-    <Moth busy={!!card && talk.pending?.owner === card.key} />
+    {#key perch}<span><Panda mood={panda.mood} size={panda.size} twitch={panda.mood === 'comment'} /></span>{/key}
   </button>
 {/if}
 
@@ -642,14 +655,12 @@
   kbd { font: 500 13px/18px var(--ui-font); color: var(--mute); }
   .mark { width: 316px; padding: 12px; gap: 8px; }
   .mark > div { display: flex; margin-left: -6px; }
-  .charm {
-    position: fixed; z-index: 7; width: 52px; height: 48px; padding: 0; border: 0; border-radius: 26px; background: none;
-    display: grid; place-items: center; opacity: 0.5;
-    transition: left 0.7s cubic-bezier(0.3, 0.8, 0.3, 1), top 0.7s cubic-bezier(0.3, 0.8, 0.3, 1), opacity 0.4s;
-  }
-  .charm:hover, .charm.awake { opacity: 1; }
-  .charm.glow::before { content: ''; position: absolute; inset: -4px; z-index: -1; border-radius: 30px; background: var(--tint); animation: glow 3.2s ease-in-out infinite; }
-  @keyframes glow { 50% { transform: scale(1.18); } }
+  .charm { position: fixed; z-index: 7; width: 58px; height: 58px; padding: 0; border: 0; border-radius: 50%; background: none; }
+  .charm span { width: 100%; height: 100%; display: grid; place-items: center; border-radius: 50%; animation: pop 0.45s cubic-bezier(0.3, 0.9, 0.4, 1); }
+  .charm.comment span { background: var(--tint); }
+  .charm.rest { opacity: 0.75; }
+  .charm.rest:hover { opacity: 1; }
+  @keyframes pop { from { transform: translateY(14px) scaleY(0.4); opacity: 0; } }
   .strip { flex-direction: row; width: auto; }
   .strip.mark { width: min(620px, 92vw); }
 </style>
