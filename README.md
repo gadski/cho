@@ -1,0 +1,122 @@
+<p align="center"><img src="docs/images/banner.svg" alt="cho: a calm book reader for the Mac, with a panda in the margin" width="860"></p>
+
+cho is a Mac app for reading EPUB and PDF books. A panda named cho sits in the margin. It explains and translates sentences, talks with you about what you have read, and quizzes you after a chapter. It takes care not to spoil what comes next.
+
+cho is young (version 0.1). There is no download yet, so you [build it yourself](#install), which takes four commands.
+
+![The panda opens a card beside a sentence and points something out](docs/images/panda-notices.png)
+
+## Meet the panda
+
+| Panda | What it is doing | What that means |
+| --- | --- | --- |
+| <img src="docs/images/panda-rest.svg" width="72" alt="A sleeping panda"> | **Resting** | It stays quiet while you read. Click it to talk about the book. |
+| <img src="docs/images/panda-comment.svg" width="72" alt="A panda looking at you"> | **Has a comment** | It noticed something on this page. It speaks at most twice a chapter, and you can ignore it. |
+| <img src="docs/images/panda-thinking.svg" width="72" alt="A panda chewing bamboo"> | **Thinking** | It chews bamboo until your answer starts. |
+| <img src="docs/images/panda-open.svg" width="72" alt="A panda holding the edge of a card"> | **Answering** | It holds the card with your answer. |
+
+You can switch its comments off in the settings.
+
+## What it does
+
+**Reading.** EPUB and PDF, with contents, search, highlights and notes. A PDF can be read as a book or as its original pages. There are three text sizes and three themes: day, sepia and night. You can save your highlights as a Markdown file.
+
+**Explain and translate.** Click a sentence, then press <kbd>E</kbd> or <kbd>T</kbd>. The answer opens in the margin and never covers the text. You can translate into eleven languages.
+
+![A sentence translated into Russian, in the night theme](docs/images/translate.png)
+
+**Discuss the book.** The chat gets only the text you have read. If the answer comes later in the book, cho says so, and you choose whether to hear it.
+
+![The chat says that the book takes a question up later, and offers to tell anyway](docs/images/chat.png)
+
+**After a chapter.** You get the main points and a short quiz. If you disagree with a point, argue with it. Nothing changes until you accept. This needs a book with a table of contents.
+
+![A quiz question with the right answer explained](docs/images/quiz.png)
+
+The screenshots show excerpts from the *Meditations* of Marcus Aurelius, translated by George Long (public domain).
+
+## Install
+
+You need:
+
+- macOS 14.2 or later. cho is tested on Apple silicon only.
+- Apple's Command Line Tools: `xcode-select --install`
+- [Rust](https://rustup.rs) 1.93 or later
+- [Node.js](https://nodejs.org) 22.13 or later
+
+Then run these commands in Terminal. The first build takes several minutes.
+
+```bash
+git clone https://github.com/gadski/cho.git
+cd cho
+npm --prefix ui ci
+ui/node_modules/.bin/tauri build
+```
+
+The app is now at `target/release/bundle/macos/cho.app`. Drag it to your Applications folder, open it, and drop a book on the window.
+
+## Connect the AI
+
+Reading, search and highlights work without any AI. The panda's answers need Claude.
+
+### With Claude Code
+
+cho uses the Claude Code that is already on your Mac, with your own account.
+
+1. [Install Claude Code](https://code.claude.com/docs/en/setup), version 2.1.354 or later. If you have an older one, run `claude update`.
+2. Run `claude` in Terminal and sign in.
+3. In cho, open a book, click **Discuss the book**, then the settings button at the top of the panel. It should say "Connected through Claude Code on this Mac."
+
+Answers count towards the limits of your Claude account. In the same settings you can choose a lighter model, choose your languages, and turn off the main points and quiz that cho prepares early in each chapter.
+
+### With an API key
+
+This is being built and does not work yet.
+
+### If something goes wrong
+
+| cho says | What to do |
+| --- | --- |
+| Claude Code is not installed | Install it with the link above, then try again. |
+| Claude Code is too old | Run `claude update` in Terminal. |
+| Claude Code is signed out | Run `claude` in Terminal and sign in. |
+| Your plan has reached its limit | Wait until the time shown. Reading still works. |
+
+## Keys
+
+| Key | Action |
+| --- | --- |
+| <kbd>→</kbd> or <kbd>Space</kbd>, <kbd>←</kbd> | Next page, previous page |
+| <kbd>H</kbd> | Highlight the sentence, or remove its highlight |
+| <kbd>E</kbd>, <kbd>T</kbd>, <kbd>A</kbd> | Explain, translate, ask |
+| <kbd>D</kbd> | Discuss the book |
+| <kbd>C</kbd> | Contents |
+| <kbd>O</kbd> | Original pages of a PDF, on or off |
+| <kbd>⌘F</kbd> | Search the book |
+| <kbd>⌘+</kbd>, <kbd>⌘−</kbd> | Larger or smaller text |
+| <kbd>⌘[</kbd> | Back to where you were before a jump |
+| <kbd>Esc</kbd> | Close |
+
+## Your books and your privacy
+
+- Your library stays on your Mac, in `~/Library/Application Support/app.cho.reader`.
+- When you use the AI, book text goes to Anthropic through your own Claude account. An explanation sends the sentence and the text around it. The chat sends what you have read and your highlights, and later passages only when you ask for them.
+- To prepare the main points and quiz, cho sends the whole chapter once you have read a tenth of it. You can turn this off.
+- Claude Code keeps a copy of each conversation on your Mac. cho deletes it when you start a new conversation or remove the book.
+- cho has no sign-in of its own and does not read your Claude login.
+
+## Work on cho
+
+The core is written in Rust, the interface in Svelte, and Tauri puts them in a Mac app. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how it fits together.
+
+```bash
+ui/node_modules/.bin/tauri dev                        # run the app while you change it
+cargo test -p cho-core -p cho-ai                      # test the core and the assistant
+npm --prefix ui run check && npm --prefix ui test     # check and test the interface
+```
+
+## Credits
+
+The fonts are [Literata](https://github.com/googlefonts/literata) and [Golos Text](https://github.com/googlefonts/golos-text), both under the SIL Open Font License 1.1. PDFs are read with [PDF.js](https://mozilla.github.io/pdf.js/), under the Apache License 2.0.
+
+cho is an independent project. Anthropic did not make it and does not endorse it.
