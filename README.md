@@ -115,7 +115,9 @@ cargo test -p cho-core -p cho-ai                      # test the core and the as
 npm --prefix ui run check && npm --prefix ui test     # check and test the interface
 ```
 
-## Credits
+## Licence and credits
+
+cho is free to use, change and share under the [MIT licence](LICENSE).
 
 The fonts are [Literata](https://github.com/googlefonts/literata) and [Golos Text](https://github.com/googlefonts/golos-text), both under the SIL Open Font License 1.1. PDFs are read with [PDF.js](https://mozilla.github.io/pdf.js/), under the Apache License 2.0.
 
