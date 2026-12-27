@@ -154,6 +154,14 @@ The app is not sandboxed, because running Claude Code needs that.
 - The library is outside the app, so replacing the app does not touch it. A new version must still read an old `cho.db`.
 - `mac-app.yml` also builds an older cho with the feature `rehearse-update` and lets it replace itself with the new build, on both kinds of Mac.
 
+## The first install
+
+`cho.dmg` opens a window with a picture behind the icons. Everything for it is in `src-tauri/dmg`: `window.html` is the picture,
+`render.sh` turns it into PNG files, and `window.py` places the icons. `mac-app.yml` makes the disk image with dmgbuild, because
+Tauri leaves the window plain on GitHub's machines. It also takes a picture of the window in light and dark mode: see the
+files called `screen-…` of each run. There are two versions of the picture, with and without help for the macOS warning.
+[SIGNING.md](SIGNING.md) says how to sign cho with Apple, which removes that warning.
+
 ## Security
 
 Books are untrusted. The core drops scripts, handlers and unknown elements. The page sits in an iframe
