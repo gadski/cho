@@ -95,7 +95,8 @@ Rules that are easy to break:
 - Put all text from books and readers through `esc()`, and start every message with a tag. Claude Code
   turns `@path` into the file's contents and a leading `/` into a command, even with tools switched off.
 - Prepared chapters cover text the reader has not reached. Only what is on or before the page may be shown.
-- PDFs get questions but no main points or quiz, because they have page ranges instead of chapters.
+- A book without contents gets questions but no main points or quiz, because its parts are cut at arbitrary places.
+- A PDF scrolls, so its chapter end does not take over the page. The footer offers it once the next chapter begins.
 - The charm speaks at most twice a chapter, once if its comments go unopened (`chapters.rs`, `ui/src/lib/charm.ts`).
 
 `cargo test -p cho-ai` runs it against a stand-in for Claude Code, `crates/ai/tests/claude.py`.

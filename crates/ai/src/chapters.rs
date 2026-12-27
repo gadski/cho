@@ -70,8 +70,8 @@ impl Assistant {
         };
         let settings = self.settings()?;
         let mut status = self.state(book, part)?;
-        // A PDF has page ranges rather than chapters, so it gets questions only.
-        let whole = self.core.book(book)?.format == "epub";
+        // Without contents a book is cut at arbitrary places, which make no good summary.
+        let whole = !self.core.chapters(book)?.is_empty();
         if status == "none" && whole && settings.prepare && WORDS.contains(&part.words) && self.core.read_share(book, part.start, part.end)? >= START_AT {
             let waiting = lock(&self.failed).get(&part.text_hash).is_some_and(|(_, at)| at.elapsed() < RETRY);
             if !waiting {

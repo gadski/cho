@@ -265,8 +265,12 @@
     const at = page();
     const found = await assist.follow(id, at);
     if (at.section !== place?.section || at.start !== place.start) return;
+    const before = following;
     following = found;
-    if (end && found.part !== end.part && !end.open) end = null;
+    if (end && found.part !== end.part && !end.open && !(pdf && found.part === end.part + 1)) end = null;
+    if (pdf && before && before.part !== null && before.status !== 'none' && found.part === before.part + 1) {
+      end = { part: before.part, open: false };
+    }
     const next = found.moments[0];
     if (!next || !charm.mayGlow() || selected || active || panel || card || chat || end?.open) return;
     const box = view?.boxOf(next);
@@ -286,7 +290,8 @@
   /** True when the page is the last of a chapter whose summary is ready or under way. */
   function endsChapter(): boolean {
     const at = following;
-    if (!at || at.part === null || at.status === 'none' || !place || ended.has(at.part)) return false;
+    // In a scrolling PDF the next chapter often begins on the same page. The footer offers it there.
+    if (pdf || !at || at.part === null || at.status === 'none' || !place || ended.has(at.part)) return false;
     return chars({ section: place.section, offset: place.end }, parts[at.part].end) <= 2;
   }
   function forward(): boolean {
@@ -473,7 +478,7 @@
     <span class="where">{chapter?.title ?? open?.book.title ?? ''}</span>
     <span class="left">{pdf && place ? `Page ${place.page} of ${place.pages}` : (progress?.left ?? '')}</span>
     <span class="space"></span>
-    {#if end && !end.open}<button class="btn" onclick={() => (end!.open = true)}>Back to the main points and quiz</button>{/if}
+    {#if end && !end.open}<button class="btn" onclick={() => (end!.open = true)}>{ended.has(end.part) ? 'Back to the main points and quiz' : 'Main points and quiz of the last chapter'}</button>{/if}
     <button class="btn" onclick={() => view?.next()}>Next page<Icon name="right" /></button>
   </footer>
   <div class="progress" aria-hidden="true" style:width="{(progress?.share ?? 0) * 100}%"></div>
