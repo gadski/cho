@@ -55,6 +55,10 @@ fn talks_to_claude_code() {
     assert_eq!((&word["word"], &word["before"], &word["after"]), (&json!("beta"), &json!("Alpha "), &json!(" gamma.")));
     assert_eq!((&word["translation"], &word["bookTitle"], &word["chapter"]), (&json!("An answer"), &json!("Test Book"), &json!("First")));
     assert_eq!(words("nothing"), json!([]));
+    // The word is found without the marks around it, and a sentence is no word.
+    let define = |start: usize, end: usize| desk.call("words.define", json!({ "section": 0, "start": start, "end": end })).unwrap().0;
+    assert_eq!(define(11, 17)["word"], "gamma");
+    assert_eq!(define(18, 44), Value::Null);
     // Removed, it is gone until it is asked again, which costs nothing.
     desk.call("words.remove", json!({ "id": word["id"] })).unwrap();
     assert_eq!(words(""), json!([]));

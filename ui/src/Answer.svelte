@@ -15,21 +15,22 @@
 
 <script lang="ts">
   import { getContext, onMount } from 'svelte';
-  import { assist, newJob, type Message, type Page } from './lib/assist';
+  import { assist, newJob, type Meaning as Defined, type Message, type Page } from './lib/assist';
   import type { Conversation } from './lib/conversation.svelte';
   import Ask from './Ask.svelte';
   import Icon from './Icon.svelte';
+  import Meaning from './Meaning.svelte';
   import Messages from './Messages.svelte';
   import Panda from './Panda.svelte';
   import Problem from './Problem.svelte';
   import Prose from './Prose.svelte';
 
-  let { card, talk, page, strip, style, tall = $bindable(0), thinking = $bindable(false), close, chat, copy }: {
+  let { card, talk, page, strip, style, tall = $bindable(0), thinking = $bindable(false), close, chat, copy, say }: {
     card: Card; talk: Conversation; page: () => Page;
     /** Under the page instead of in the margin. */
     strip: boolean;
     style: string; tall?: number; thinking?: boolean;
-    close: () => void; chat: () => void; copy: (text: string) => void;
+    close: () => void; chat: () => void; copy: (text: string) => void; say: (text: string) => void;
   } = $props();
 
   const vocabulary = getContext<() => void>('vocabulary');
@@ -39,6 +40,7 @@
   const { key, kind, at, comment } = card;
   let answer = $state(comment ?? '');
   let writing = $state(false);
+  let meaning = $state.raw<Defined | null>(null);
   let kept = $state(false);
   let error = $state.raw<unknown>(null);
   let question = $state('');
@@ -91,7 +93,13 @@
     }
   }
 
-  onMount(() => void load());
+  onMount(() => {
+    void load();
+    if (kind !== 'translate') return;
+    // The dictionary is on this Mac, so it answers first and also without a connection.
+    const { section, start, end } = at;
+    assist.define({ book: talk.book, section, start, end }).then((m) => (meaning = m), console.error);
+  });
 </script>
 
 <aside class={['card answer', strip && 'strip']} {style} aria-label="Answer from cho" bind:clientHeight={tall}>
@@ -102,7 +110,8 @@
     <button class="btn icon" aria-label="Close" onclick={close}><Icon name="close" size={16} /></button>
   </header>
   <div class="body">
-    {#if strip || kind === 'ask'}<p class="quote mute">{at.text}</p>{/if}
+    {#if (strip && !meaning) || kind === 'ask'}<p class="quote mute">{at.text}</p>{/if}
+    {#if meaning}<Meaning {meaning} few={strip ? 2 : 4} {say} /><h3>In this sentence</h3>{/if}
     {#if error}<Problem {error} retry={load} />
     {:else if answer}<div aria-live="polite"><Prose text={answer} /></div>
     {:else if writing}<p class="mute" role="status">cho is thinking</p>{/if}
@@ -125,6 +134,7 @@
   header .btn.icon { width: 30px; padding: 0; }
   .body { overflow: auto; display: flex; flex-direction: column; gap: 14px; min-height: 0; margin-right: -8px; padding-right: 8px; }
   .body:not(:has(> *)) { display: none; }
+  h3 { margin: 0 0 -8px; font: 500 13px/18px var(--ui-font); color: var(--mute); }
   .quote { font: 400 14px/21px var(--book-font); display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; flex: none; }
   .more { align-self: flex-start; color: var(--mute); font-weight: 400; margin: -4px 0 -6px -12px; }
   .strip { width: min(620px, calc(100vw - var(--side) - 24px)); max-height: 46vh; }

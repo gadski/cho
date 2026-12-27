@@ -9,10 +9,12 @@ anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 cho-core.workspace = true
+scraper = "0.29"
 ureq = { version = "3.6", default-features = false, features = ["native-tls"] }
 rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
 security-framework = "3"
 
 [dev-dependencies]

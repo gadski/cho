@@ -29,7 +29,9 @@ You can switch its comments off in the settings.
 
 **Explain and translate.** Click a sentence, then press <kbd>E</kbd> or <kbd>T</kbd>. The answer opens in the margin and never covers the text. You can translate into eleven languages.
 
-**Build a vocabulary.** Double-click a word, or drag over a short phrase, and press <kbd>T</kbd>. You get the meaning that fits this sentence and a short note. cho saves it with the sentence under **Vocabulary** in the library, where you can search, filter by book and jump back to the place. Export the list as a table (CSV) or for Anki. In Anki, choose **File**, then **Import**. When you import a newer file later, Anki adds only the new words.
+**Hear it.** Click the speaker beside a word, or press <kbd>R</kbd> to hear the selected sentence. cho uses a voice of your Mac, and picks a better one if you download it in **System Settings**. Press <kbd>R</kbd> again to stop.
+
+**Build a vocabulary.** Double-click a word, or drag over a short phrase, and press <kbd>T</kbd>. You get its meaning from the dictionary of your Mac, then the translation that fits this sentence and a short explanation. cho saves the translation with the sentence under **Vocabulary** in the library, where you can search, filter by book and jump back to the place. Export the list as a table (CSV) or for Anki. In Anki, choose **File**, then **Import**. When you import a newer file later, Anki adds only the new words.
 
 ![A sentence translated into Russian, in the night theme](docs/images/translate.png)
 
@@ -140,6 +142,7 @@ cho keeps the key in the Keychain of your Mac. **Remove key** deletes it from th
 | <kbd>→</kbd> or <kbd>Space</kbd>, <kbd>←</kbd> | Next page, previous page |
 | <kbd>H</kbd> | Highlight the sentence, or remove its highlight |
 | <kbd>E</kbd>, <kbd>T</kbd>, <kbd>A</kbd> | Explain, translate, ask |
+| <kbd>R</kbd> | Read the selection aloud, or stop |
 | <kbd>D</kbd> | Discuss the book |
 | <kbd>C</kbd> | Contents |
 | <kbd>O</kbd> | Original pages of a PDF, on or off |

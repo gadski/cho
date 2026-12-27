@@ -7,6 +7,7 @@ mod api;
 mod chapters;
 mod chat;
 mod claude;
+pub mod dictionary;
 pub mod keys;
 mod prompts;
 mod provider;
@@ -195,6 +196,10 @@ impl Assistant {
                 self.passage(&book()?, &arg::<String>(p, "task")?, range, arg(p, "page")?, stop, out)?
             }
 
+            "words.define" => {
+                let quote = Quote { section: arg(p, "section")?, start: arg(p, "start")?, end: arg(p, "end")?, text: String::new() };
+                json!(self.define(&book()?, quote)?)
+            }
             "words.list" => json!(self.words(None, &arg::<Option<String>>(p, "query")?.unwrap_or_default())?),
             "words.remove" => {
                 self.store.show_word(&arg::<String>(p, "id")?, false)?;
