@@ -71,16 +71,24 @@ Answers count towards the limits of your Claude account. In the same settings yo
 
 ### With an API key
 
-This is being built and does not work yet.
+Use this if you have no Claude plan or no Claude Code. Anthropic bills the key for each answer, and a Claude plan is separate.
+
+1. Create a key in the [Claude Console](https://platform.claude.com/keys/api-keys). The account needs credit.
+2. In cho, open a book, click **Discuss the book**, then the settings button at the top of the panel.
+3. Under **Connection**, choose **API key**, paste the key and click **Save**. cho checks it and then says "Connected with your API key."
+
+cho keeps the key in the Keychain of your Mac. **Remove key** deletes it from there. This way is new, and has been tested only against a stand-in for the API, not yet with a real key.
 
 ### If something goes wrong
 
 | cho says | What to do |
 | --- | --- |
-| Claude Code is not installed | Install it with the link above, then try again. |
+| cho is not connected to Claude yet | Click **Connect Claude**, then choose Claude Code or an API key. |
 | Claude Code is too old | Run `claude update` in Terminal. |
 | Claude Code is signed out | Run `claude` in Terminal and sign in. |
 | Your plan has reached its limit | Wait until the time shown. Reading still works. |
+| Claude does not accept this API key | Copy the whole key again, or create a new one. |
+| The account of your API key has no credit left | Add credit or raise the limit in the Claude Console. |
 
 ## Keys
 
@@ -100,10 +108,10 @@ This is being built and does not work yet.
 ## Your books and your privacy
 
 - Your library stays on your Mac, in `~/Library/Application Support/app.cho.reader`.
-- When you use the AI, book text goes to Anthropic through your own Claude account. An explanation sends the sentence and the text around it. The chat sends what you have read and your highlights, and later passages only when you ask for them.
+- When you use the AI, book text goes to Anthropic through your own Claude account or API key. An explanation sends the sentence and the text around it. The chat sends what you have read and your highlights, and later passages only when you ask for them.
 - To prepare the main points and quiz, cho sends the whole chapter once you have read a tenth of it. You can turn this off.
-- Claude Code keeps a copy of each conversation on your Mac. cho deletes it when you start a new conversation or remove the book.
-- cho has no sign-in of its own and does not read your Claude login.
+- cho keeps your conversations on your Mac. Claude Code keeps its own copy, which cho deletes when you start a new conversation or remove the book.
+- cho has no sign-in of its own and does not read your Claude login. An API key is stored only in the macOS Keychain.
 
 ## Work on cho
 
