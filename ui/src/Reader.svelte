@@ -71,6 +71,8 @@
   let moment = $state.raw<{ part: number; moment: Moment; box: Box } | null>(null);
   /** The summary and quiz of a chapter. It stays loaded while the reader looks up a passage. */
   let end = $state<{ part: number; open: boolean } | null>(null);
+  /** Parts with main points and a quiz to come back to. The contents offer them. */
+  let ready = $state.raw<number[]>([]);
   /** Chapters whose end was already shown, so turning back and forth does not repeat it. */
   const ended = new SvelteSet<number>();
 
@@ -86,6 +88,7 @@
     const last = Math.max(start, end - 1);
     return open.chapters.findLast((c) => c.start.section < section || (c.start.section === section && c.start.offset <= last)) ?? null;
   });
+  const earlier = (a: Pos, b: Pos) => a.section < b.section || (a.section === b.section && a.offset < b.offset);
   function chars(from: Pos, to: Pos, mainOnly = false): number {
     let sum = 0;
     for (let i = from.section; i <= to.section && i < open!.sections.length; i++) {
@@ -213,6 +216,7 @@
     view?.clearSelection(); // Reports an empty selection, which also closes the panel.
     panel = next;
     active = null;
+    if (panel === 'contents') void assist.ready(id).then((r) => (ready = r)).catch(console.error);
     if (panel === 'search') setTimeout(() => searchBox?.select());
   }
 
@@ -381,6 +385,14 @@
     const last = Math.max(start, end - 1);
     return parts.findLastIndex((p) => p.start.section < section || (p.start.section === section && p.start.offset <= last));
   });
+  /** The part to offer beside each entry of the contents. A part can join several entries, and is named after one. */
+  const readyAt = $derived(new Map(ready.flatMap((i) => {
+    const p = parts[i];
+    if (!p || !open) return [];
+    const inside = open.chapters.filter((c) => !earlier(c.start, p.start) && earlier(c.start, p.end));
+    const entry = inside.find((c) => c.title === p.title) ?? inside[0];
+    return entry ? [[entry.index, i] as const] : [];
+  })));
   const nextPart = $derived(end ? parts.find((p, i) => i > end!.part && p.kind === 'body') : undefined);
   const markedIn = (part: Part) => highlights.filter((h) =>
     (h.section > part.start.section || (h.section === part.start.section && h.start >= part.start.offset)) &&
@@ -583,7 +595,11 @@
 {#if panel === 'contents' && open}
   <nav class="card panel contents" aria-label="Contents">
     {#each open.chapters as c (c.index)}
-      <button class={['btn', c.index === chapter?.index && 'on', c.kind !== 'body' && 'mute']} style:padding-left="{12 + c.depth * 16}px" onclick={() => jump(c.start)}>{c.title}</button>
+      {const part = $derived(readyAt.get(c.index))}
+      <div class="entry">
+        <button class={['btn', c.index === chapter?.index && 'on', c.kind !== 'body' && 'mute']} style:padding-left="{12 + c.depth * 16}px" onclick={() => jump(c.start)}>{c.title}</button>
+        {#if part !== undefined}<button class="btn mute" aria-label="Main points and quiz of {c.title}" onclick={() => showEnd(part)}>Points and quiz</button>{/if}
+      </div>
     {:else}
       <p class="mute">This book has no table of contents.</p>
     {/each}
@@ -729,6 +745,9 @@
   .panel { position: fixed; top: 52px; z-index: 9; }
   .contents { left: 176px; width: 380px; max-height: calc(100% - 130px); overflow: auto; padding: 8px; display: flex; flex-direction: column; }
   .contents .btn { white-space: normal; text-align: left; padding-block: 8px; flex: none; }
+  .entry { display: flex; flex: none; }
+  .entry .btn:first-child { flex: 1; min-width: 0; }
+  .entry .btn + .btn { white-space: nowrap; }
   .contents p { padding: 8px 12px; }
   .read { margin-top: 8px; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; }
   .search { right: calc(20px + var(--side)); width: 400px; max-height: calc(100% - 130px); padding: 12px; display: flex; flex-direction: column; gap: 8px; }

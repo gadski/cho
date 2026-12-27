@@ -82,6 +82,13 @@ fn talks_to_claude_code() {
     let gamma = list.as_array().unwrap().iter().find(|w| w["word"] == "gamma").unwrap();
     assert_eq!(gamma["start"], 11);
 
+    // Chapters that were prepared can be found again.
+    let ready = || desk.call("chapter.ready", json!({})).unwrap().0;
+    assert_eq!(ready(), json!([]));
+    let hash = &desk.core.parts(&desk.book).unwrap()[0].text_hash;
+    db.execute("INSERT INTO chapters (book, hash, prompt, model, material, points, created_at) VALUES (?1, ?2, 1, 'm', '{}', '[]', 1)", [&desk.book, hash]).unwrap();
+    assert_eq!(ready(), json!([0]));
+
     // The chat knows what was read and nothing else.
     desk.core.record_reading(&desk.book, 0, 0, 60, 60_000).unwrap();
     let before = desk.heard("message").len();

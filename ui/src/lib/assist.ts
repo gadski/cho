@@ -112,6 +112,8 @@ export const assist = {
   clearChat: (book: string) => call<null>('chat.clear', { book }),
 
   follow: (book: string, page: Page) => call<Follow>('follow', { book, page }),
+  /** The parts whose main points and quiz can be opened at once. */
+  ready: (book: string) => call<number[]>('chapter.ready', { book }),
   chapter: (at: At) => call<Chapter>('chapter.get', at),
   prepare: (at: At) => call<Chapter>('chapter.prepare', at),
   editPoint: (at: At, id: string, text: string) => call<Chapter>('points.edit', { ...at, id, text }),
