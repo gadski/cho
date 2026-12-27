@@ -6,6 +6,7 @@ use objc2_avf_audio::{AVSpeechBoundary, AVSpeechSynthesisVoice, AVSpeechSynthesi
 use objc2_foundation::NSString;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Mutex;
+use std::time::Duration;
 
 /// What to say and in which language, or None to be silent.
 type Order = Option<(String, String)>;
@@ -59,6 +60,13 @@ fn run(orders: Receiver<Order>) {
             utterance.setVoice(voice(&language).as_deref());
             synthesizer.speakUtterance(&utterance);
             last = text;
+            // It takes a moment to start. Until then it can be neither stopped nor replaced.
+            for _ in 0..100 {
+                if synthesizer.isSpeaking() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
         });
     }
 }

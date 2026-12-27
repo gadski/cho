@@ -12,7 +12,7 @@ use serde::Serialize;
 use std::sync::LazyLock;
 
 /// More senses than this help nobody in the margin of a book.
-const MOST_SENSES: usize = 10;
+const MOST_SENSES: usize = 20;
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize)]
 pub struct Meaning {
