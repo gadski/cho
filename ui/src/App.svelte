@@ -116,19 +116,19 @@
       <button class={['btn', screen.name === 'highlights' && 'on']} onclick={() => show({ name: 'highlights' })}>Highlights</button>
       <span class="space" data-tauri-drag-region></span>
       {#if updates.next}
-        {#if updates.problem}<span class="problem mute" role="status">{updates.problem}</span>{/if}
         {#if updates.step === 'loading'}
-          <span class="update mute">Downloading cho {updates.next}, {Math.round(updates.share * 100)}%</span>
+          <span class="update mute">Downloading {Math.round(updates.share * 100)}%</span>
         {:else if updates.step === 'ready' || updates.step === 'installing'}
           <button class="btn update" disabled={updates.step === 'installing'} onclick={() => void updates.install()}>
             {updates.step === 'installing' ? 'Updating' : 'Restart to update'}
           </button>
         {:else}
-          <button class="btn update" onclick={() => void updates.download()}>Update to cho {updates.next}</button>
+          <button class="btn update" onclick={() => void updates.download()}>Update to {updates.next}</button>
         {/if}
       {/if}
       <button class="btn outline" onclick={async () => add(await pickBooks())}><Icon name="plus" />Add a book</button>
     </div>
+    {#if updates.next && updates.problem}<p class="problem mute" role="status">{updates.problem}</p>{/if}
     {#if screen.name === 'library'}
       <Library {books} {refresh} open={(book) => show({ name: 'reader', book })} {openHighlight} />
     {:else}
@@ -148,7 +148,7 @@
 <style>
   .screen { height: 100%; display: flex; flex-direction: column; }
   .update { font: 500 14px/20px var(--ui-font); margin-right: 8px; }
-  .problem { font-size: 13px; line-height: 18px; text-align: right; }
+  .problem { padding: 0 20px 8px; font-size: 14px; line-height: 20px; text-align: right; }
   .btn.update { color: var(--blue); }
   .drop {
     position: fixed; inset: 12px; display: grid; place-items: center; font: 500 20px/28px var(--ui-font); z-index: 30;

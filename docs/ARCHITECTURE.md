@@ -7,7 +7,7 @@ interface in the system web view. The two speak through one function.
 | --- | --- |
 | `crates/core` | Import, text extraction, search, position, what was read, highlights. SQLite. No interface code. |
 | `crates/ai` | The assistant: explains, translates, talks about the book, prepares chapters. Runs Claude Code. |
-| `src-tauri` | The Mac app: windows, dialogs, files opened from Finder, the `book://` scheme. |
+| `src-tauri` | The Mac app: windows, dialogs, updates, files opened from Finder, the `book://` scheme. |
 | `crates/dev-bridge` | Serves the core over `127.0.0.1` so the interface also runs in a plain browser. Development only. |
 | `ui` | Svelte and TypeScript. `ui/src/lib/design.ts` holds every colour, size, margin and font. |
 
@@ -132,6 +132,21 @@ Rules that are easy to break:
 (`crates/ai/tests/api.rs`). `CHO_API_URL=http://127.0.0.1:<port>` points the app at a stand-in; other
 addresses are ignored.
 The app is not sandboxed, because running Claude Code needs that.
+
+## Updates
+
+`src-tauri/src/update.rs` finds, downloads and installs new versions with Tauri's updater.
+`ui/src/lib/updates.svelte.ts` holds the state, and only the library and the highlights show it. Never show it over a book.
+
+- cho reads `latest.json` from the newest GitHub release. `mac-app.yml` makes it, with `cho.app.tar.gz` and its signature.
+- The public half of the signing key is in `tauri.conf.json`. The private half is in the repository secrets
+  `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, and in klim's backup. If it is lost,
+  no installed cho accepts another update. The signature also covers the version number, so an old version cannot pose as a new one.
+- cho is signed without an Apple certificate, so the Keychain knows it only by the fingerprint of one build. The old version
+  therefore starts the new one with `--take-key` and passes the API key through a pipe, and the new one saves it as its own.
+  Every later version must keep understanding `--take-key`, or the reader is asked for the password of the Mac.
+- The library is outside the app, so replacing the app does not touch it. A new version must still read an old `cho.db`.
+- `mac-app.yml` also builds an older cho with the feature `rehearse-update` and lets it replace itself with the new build, on both kinds of Mac.
 
 ## Security
 
