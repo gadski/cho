@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- The app icon at 32 and 64 px: the head only, with edges on whole pixels. -->
+  <defs>
+    <linearGradient id="back" x2="0" y2="1"><stop stop-color="#A9B8FF"/><stop offset="1" stop-color="#6F86F5"/></linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%"><feDropShadow dx="0" dy="12" stdDeviation="12" flood-color="#000" flood-opacity="0.3"/></filter>
+  </defs>
+  <path d="M382 96l259.9 0c108.1 0 143.8 0 183.8 20.4a187.2 187.2 0 0 1 81.8 81.8c20.4 40 20.4 75.7 20.4 183.8l0 259.9c0 108.1 0 143.8 -20.4 183.8a187.2 187.2 0 0 1 -81.8 81.8c-40 20.4 -75.7 20.4 -183.8 20.4l-259.9 0c-108.1 0 -143.8 0 -183.8 -20.4a187.2 187.2 0 0 1 -81.8 -81.8c-20.4 -40 -20.4 -75.7 -20.4 -183.8l0 -259.9c0 -108.1 0 -143.8 20.4 -183.8a187.2 187.2 0 0 1 81.8 -81.8c40 -20.4 75.7 -20.4 183.8 -20.4z" fill="url(#back)" filter="url(#shadow)"/>
+  <g transform="translate(128.0 144) scale(16)">
+    <g fill="#1C2028"><circle cx="9" cy="8.8" r="7.6"/><circle cx="39" cy="8.8" r="7.6"/></g>
+    <path d="M24 5.5c11.5 0 20 8 20 18.5S35.5 42 24 42 4 34.5 4 24 12.5 5.5 24 5.5Z" fill="#fff"/>
+    <g fill="#1C2028">
+      <ellipse cx="15" cy="24.5" rx="5.6" ry="7" transform="rotate(28 15 24.5)"/>
+      <ellipse cx="33" cy="24.5" rx="5.6" ry="7" transform="rotate(-28 33 24.5)"/>
+      <ellipse cx="24" cy="32" rx="3.5" ry="2.5"/>
+    </g>
+    <g fill="#fff"><circle cx="15.6" cy="24.5" r="2.1"/><circle cx="32.4" cy="24.5" r="2.1"/></g>
+  </g>
+</svg>
