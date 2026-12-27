@@ -40,6 +40,10 @@ describe('sentences', () => {
   it('goes on after a question in brackets', () => {
     expect(grow('One. Some ask (“Shall we?”) or judge (“Is it?”). Next.', 'ask')).toBe('Some ask (“Shall we?”) or judge (“Is it?”).');
   });
+  it('does not stop at initials', () => {
+    expect(grow('Раз. Так считал К. Левин (Lewin, 1951. С. 173) и Дж. Майерс. Два.', 'считал')).toBe('Так считал К. Левин (Lewin, 1951. С. 173) и Дж. Майерс.');
+    expect(grow('One. Then Dr. Smith met J. K. Rowling. She said no.', 'met')).toBe('Then Dr. Smith met J. K. Rowling.');
+  });
   it('works in Russian', () => {
     expect(grow('Раз два. Три четыре? Пять.', 'четыре')).toBe('Три четыре?');
   });

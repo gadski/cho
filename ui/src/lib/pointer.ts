@@ -1,7 +1,7 @@
 // Selecting text and clicking on it, shared by the EPUB and PDF views.
 //
 // One click selects the sentence, a double click the word, and a drag exactly what it covers.
-import { sentences, type Span, type TextMap } from './anchors';
+import { joinLines, sentences, type Span, type TextMap } from './anchors';
 import type { Highlight } from './api';
 import { boxOf, type Box, type Layer, type ViewEvents } from './view';
 
@@ -16,6 +16,8 @@ interface Options {
   blockAt: (layer: Layer, offset: number) => Span;
   /** Position of the document's viewport in the window. */
   origin: () => { x: number; y: number };
+  /** Lines only show where the printed page ended, as in a PDF, so copied text leaves them out. */
+  oneLine?: boolean;
   /** A click that hit neither text, a highlight nor a link. */
   blank: (x: number, y: number) => void;
 }
@@ -45,6 +47,12 @@ export class Pointer {
     }));
     on('keyup', (e) => e.shiftKey && !(e.target as Element).matches?.('input, textarea') && this.report());
     on('dragstart', (e) => e.preventDefault());
+    on('copy', (e) => {
+      const text = joinLines(o.doc.getSelection()?.toString() ?? '');
+      if (!this.shown || !text || !e.clipboardData) return;
+      e.clipboardData.setData('text/plain', o.oneLine ? text.replace(/\s+/g, ' ').trim() : text);
+      e.preventDefault();
+    });
   }
 
   destroy() {
@@ -125,7 +133,7 @@ export class Pointer {
     const { map, section } = layer;
     const span = map.span(range);
     if (this.o.layerAt(range.endContainer)?.section !== section && !map.root.contains(range.endContainer)) span.end = map.length;
-    const text = map.text(span).trim();
+    const text = joinLines(map.text(span)).trim();
     const exact = map.range(span);
     if (!text || !exact) return this.show(null);
     this.show({ ...span, section }, text, boxOf(exact, this.o.origin()) ?? undefined);

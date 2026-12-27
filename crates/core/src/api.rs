@@ -50,6 +50,7 @@ pub fn call(core: &Core, method: &str, p: Value) -> Result<Value> {
             let found = core.find_quote(&book()?, arg(&p, "from")?, arg(&p, "to")?, &quote)?;
             json!(found.map(|(section, start, end)| json!({ "section": section, "start": start, "end": end })))
         }
+        "pdf.text" => json!(core.section_text(&book()?, arg(&p, "section")?)?),
         "pdf.index" => {
             let cover = arg::<Option<String>>(&p, "cover")?
                 .map(|c| base64::engine::general_purpose::STANDARD.decode(c))

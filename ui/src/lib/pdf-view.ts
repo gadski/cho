@@ -1,7 +1,8 @@
 // Shows a PDF as a scrolling column of pages. Each page is one section of the book.
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
-import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
+import type { PageViewport, PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
+import { pageLinks, pageText, paragraphs, resolveDest, type ContentsPage, linkedContents, type TextContent } from './pdf-text';
 import { TextMap, type Span } from './anchors';
 import { api, BOOK_URL, type Book, type Highlight, type OpenBook, type PdfIndex, type Pos } from './api';
 import { MARGIN, placeColumn } from './design';
@@ -26,61 +27,46 @@ async function load(book: string): Promise<PDFDocumentProxy> {
   }).promise;
 }
 
-type TextContent = Awaited<ReturnType<PDFPageProxy['getTextContent']>>;
-
-/** Must match what `Page.render` leaves in the text layer. */
-function pageText(content: TextContent): string {
-  return content.items.map((i) => ('str' in i ? i.str + (i.hasEOL ? '\n' : '') : '')).join('');
-}
-
-/** Where on its page an outline entry points, as a text offset: the first text at or below its target. */
-function targetOffset(content: TextContent, dest: unknown[]): number {
-  const kind = (dest[1] as { name?: string } | undefined)?.name;
-  const [x, y] = kind === 'XYZ' ? [dest[2], dest[3]] : kind === 'FitH' || kind === 'FitBH' ? [null, dest[2]] : [null, null];
-  if (typeof y !== 'number') return 0;
-  const left = typeof x === 'number' ? x - 5 : -Infinity;
-  let offset = 0;
-  for (const item of content.items) {
-    if (!('str' in item)) continue;
-    if (item.str.trim() && item.transform[5] <= y && item.transform[4] >= left) return offset;
-    offset += item.str.length + (item.hasEOL ? 1 : 0);
-  }
-  return 0;
-}
+/** Contents pages come first or, in some countries, last. */
+const FRONT = 30;
 
 /** Reads the text, contents and first page of a PDF so the core can store them. */
 export async function readPdf(book: string, progress: (done: number) => void): Promise<PdfIndex> {
   const pdf = await load(book);
   try {
-    const pages: string[] = [];
     const contents: TextContent[] = [];
-    for (let i = 1; i <= pdf.numPages; i++) {
-      const page = await pdf.getPage(i);
+    const linked: ContentsPage[] = [];
+    for (let i = 0; i < pdf.numPages; i++) {
+      const page = await pdf.getPage(i + 1);
       const content = await page.getTextContent();
       contents.push(content);
-      pages.push(pageText(content));
-      progress(i / pdf.numPages);
+      if (i < FRONT || i >= pdf.numPages - FRONT) {
+        const links = await pageLinks(page);
+        if (links.filter((l) => l.dest).length >= 3) linked.push({ section: i, content, links });
+      }
+      progress((i + 1) / pdf.numPages);
     }
-    const toc: PdfIndex['toc'] = [];
+    const resolve = (dest: unknown) => resolveDest(pdf, dest, async (section) => contents[section]);
+    let toc: PdfIndex['toc'] = [];
     type Outline = Awaited<ReturnType<PDFDocumentProxy['getOutline']>>;
-    const walk = async (items: Outline, depth: number) => {
-      for (const item of items ?? []) {
-        try {
-          const dest = typeof item.dest === 'string' ? await pdf.getDestination(item.dest) : item.dest;
-          const target = dest?.[0];
-          const section = typeof target === 'number' ? target : await pdf.getPageIndex(target);
-          const offset = contents[section] ? targetOffset(contents[section], dest ?? []) : 0;
-          if (item.title.trim()) toc.push({ depth, title: item.title.trim(), section, offset });
-        } catch {
-          // An entry that points nowhere is left out.
-        }
-        await walk(item.items, depth + 1);
+    const walk = async (entries: Outline, depth: number) => {
+      for (const entry of entries ?? []) {
+        const to = await resolve(entry.dest);
+        if (to && entry.title.trim()) toc.push({ depth, title: entry.title.trim(), ...to });
+        await walk(entry.items, depth + 1);
       }
     };
     await walk(await pdf.getOutline(), 0);
+    if (!toc.length) {
+      // Take one unbroken run of pages: the contents, not footnotes elsewhere.
+      const first = linked.filter((p, i) => p.section === linked[0].section + i);
+      const last = linked.filter((p, i) => linked.at(-1)!.section - p.section === linked.length - 1 - i);
+      toc = await linkedContents(first, resolve);
+      if (!toc.length) toc = await linkedContents(last, resolve);
+    }
     const info = (await pdf.getMetadata()).info as { Title?: string; Author?: string };
     return {
-      title: info.Title ?? null, author: info.Author ?? null, pages, toc,
+      title: info.Title ?? null, author: info.Author ?? null, pages: contents.map(pageText), toc,
       cover: await cover(await pdf.getPage(1)),
     };
   } finally {
@@ -103,10 +89,49 @@ async function cover(page: PDFPageProxy): Promise<string | null> {
 
 class Page {
   map: TextMap | null = null;
+  private starts: number[] = [];
   private task: RenderTask | null = null;
   private ticket = 0;
 
-  constructor(readonly index: number, readonly el: HTMLElement) {}
+  constructor(readonly index: number, readonly el: HTMLElement, private book: string) {}
+
+  /** The paragraph around an offset. */
+  block(offset: number): Span {
+    const next = this.starts.findIndex((s) => s > offset);
+    return { start: this.starts.at(next < 0 ? -1 : next - 1) ?? 0, end: next < 0 ? this.map!.length : this.starts[next] };
+  }
+
+  /** The stored text marks which hyphens at line ends are not part of the word. */
+  private async markHyphens(layer: Element) {
+    const text = await api.pdfText(this.book, this.index);
+    let at = 0;
+    const walker = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode() as Text | null; n; n = walker.nextNode() as Text | null) {
+      const stored = text.slice(at, at + n.data.length);
+      at += n.data.length;
+      if (stored !== n.data && stored.replace(/[\u00AD\u2011]/g, '-') === n.data.replace(/\u2010/g, '-')) n.data = stored;
+    }
+  }
+
+  /** Links go over the text, without any text of their own, so offsets do not change. */
+  private async addLinks(page: PDFPageProxy, pdf: PDFDocumentProxy, layer: Element, viewport: PageViewport, ticket: number) {
+    const contents = new Map<number, Promise<TextContent>>();
+    const content = (section: number) => {
+      if (!contents.has(section)) contents.set(section, pdf.getPage(section + 1).then((p) => p.getTextContent()));
+      return contents.get(section)!;
+    };
+    for (const link of await pageLinks(page)) {
+      const to = link.dest ? await resolveDest(pdf, link.dest, content) : null;
+      if (ticket !== this.ticket) return;
+      if (!to && !link.url) continue;
+      const [x1, y1] = viewport.convertToViewportPoint(link.rect[0], link.rect[1]);
+      const [x2, y2] = viewport.convertToViewportPoint(link.rect[2], link.rect[3]);
+      const a = document.createElement('a');
+      a.dataset.href = to ? `#${to.section}:${to.offset}` : link.url;
+      a.style.cssText = `left:${Math.min(x1, x2)}px;top:${Math.min(y1, y2)}px;width:${Math.abs(x2 - x1)}px;height:${Math.abs(y2 - y1)}px`;
+      layer.append(a);
+    }
+  }
 
   async render(pdf: PDFDocumentProxy, width: number) {
     if (this.ticket) return;
@@ -133,10 +158,14 @@ class Page {
     await new pdfjs.TextLayer({ textContentSource: content, container: layer, viewport }).render();
     if (ticket !== this.ticket) return;
     for (const br of layer.querySelectorAll('br')) br.after('\n');
+    await this.markHyphens(layer);
+    if (ticket !== this.ticket) return;
+    this.starts = paragraphs(content);
     this.map = new TextMap(layer);
     if (this.map.length !== pageText(content).length) {
       console.error(`Text offsets differ on PDF page ${this.index + 1}`);
     }
+    void this.addLinks(page, pdf, layer, viewport, ticket).catch(console.error);
   }
 
   clear() {
@@ -185,11 +214,12 @@ export class PdfView implements BookView {
       events,
       highlights: () => this.highlights,
       root: this.scroller,
+      oneLine: true,
       layerAt: (node) => {
         const page = node && this.pages.find((p) => p.map?.root.contains(node));
         return page ? { map: page.map!, section: page.index } : null;
       },
-      blockAt: ({ map }) => ({ start: 0, end: map.length }),
+      blockAt: ({ section }, offset) => this.pages[section].block(offset),
       origin: () => ({ x: 0, y: 0 }),
       blank: () => events.select(null),
     });
@@ -208,7 +238,7 @@ export class PdfView implements BookView {
       el.style.width = `${this.width}px`;
       el.style.marginLeft = `${this.left}px`;
       el.style.height = `${(this.width * first.height) / first.width}px`;
-      this.pages.push(new Page(i, el));
+      this.pages.push(new Page(i, el, this.book.book.id));
     }
     this.scroller.append(...this.pages.map((p) => p.el));
   }

@@ -3,7 +3,10 @@
 //! Offsets are UTF-16 code units because that is what the DOM counts in, so the web view
 //! and the core agree without converting.
 
+use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::LazyLock;
 
 /// A place in a book. Ordering is reading order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -42,9 +45,54 @@ pub fn trim_range(s: &str, start: usize, end: usize) -> (usize, usize) {
     (start, start + len16(part.trim()))
 }
 
+/// Marks a hyphen at the end of a printed line that only broke the word.
+const BREAK: char = '\u{AD}';
+/// Marks a hyphen at the end of a printed line that belongs to the word.
+const KEEP: char = '\u{2011}';
+
+/// Decides for each hyphen at the end of a line whether it belongs to the word, and marks it.
+/// The text keeps its length, so offsets into it stay the same. The book itself is the
+/// dictionary: "well-" and "known" keep their hyphen if "well-known" is more common in it.
+pub fn mark_line_hyphens(pages: &mut [String]) {
+    static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{L}+(?:-\p{L}+)*").unwrap());
+    static SPLIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\p{L}+)[-\u{2010}]([ \t]*\n\s*)(\p{Ll}+)").unwrap());
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for page in pages.iter() {
+        for word in WORD.find_iter(page) {
+            let word = word.as_str().to_lowercase();
+            for pair in word.split('-').collect::<Vec<_>>().windows(2) {
+                *counts.entry(pair.join("-")).or_default() += 1;
+            }
+            *counts.entry(word).or_default() += 1;
+        }
+    }
+    let count = |w: String| counts.get(&w).copied().unwrap_or(0);
+    for page in pages.iter_mut() {
+        *page = SPLIT
+            .replace_all(page, |c: &regex::Captures| {
+                let (a, b) = (c[1].to_lowercase(), c[3].to_lowercase());
+                let (whole, hyphened) = (count(format!("{a}{b}")), count(format!("{a}-{b}")));
+                let particle = matches!(b.as_str(), "то" | "либо" | "нибудь" | "таки") || a == "кое";
+                let keep = if whole == hyphened { particle } else { hyphened > whole };
+                format!("{}{}{}{}", &c[1], if keep { KEEP } else { BREAK }, &c[2], &c[3])
+            })
+            .into_owned();
+    }
+}
+
+/// Puts words together that were split at the end of a line, and drops invisible hyphens.
+pub fn join_lines(s: &str) -> String {
+    static SOFT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\u{AD}(?:[ \t]*\n\s*)?").unwrap());
+    static KEPT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\u{2011}[ \t]*\n\s*").unwrap());
+    if !s.contains([BREAK, KEEP]) {
+        return s.to_string();
+    }
+    KEPT.replace_all(&SOFT.replace_all(s, ""), "-").into_owned()
+}
+
 /// Collapses runs of whitespace, for showing text to people.
 pub fn tidy(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
+    join_lines(s).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 const CONTEXT: usize = 48;
@@ -72,12 +120,16 @@ impl Quote {
         if self.exact.is_empty() {
             return None;
         }
+        // Which hyphens are marked can change between extractions. Every kind is one unit long.
+        let plain = |s: &str| s.replace([BREAK, KEEP], "-");
+        let (exact, prefix, suffix) = (plain(&self.exact), plain(&self.prefix), plain(&self.suffix));
         let mut best: Option<((usize, isize, isize), Pos, usize)> = None;
         for (section, text) in sections.iter().enumerate() {
-            for (byte, _) in text.match_indices(self.exact.as_str()) {
-                let after = &text[byte + self.exact.len()..];
-                let context = common(self.prefix.chars().rev(), text[..byte].chars().rev())
-                    + common(self.suffix.chars(), after.chars());
+            let text = plain(text);
+            for (byte, _) in text.match_indices(exact.as_str()) {
+                let after = &text[byte + exact.len()..];
+                let context = common(prefix.chars().rev(), text[..byte].chars().rev())
+                    + common(suffix.chars(), after.chars());
                 let offset = len16(&text[..byte]);
                 let score = (
                     context,
@@ -86,7 +138,7 @@ impl Quote {
                 );
                 if best.as_ref().is_none_or(|(s, ..)| score > *s) {
                     let pos = Pos { section, offset };
-                    best = Some((score, pos, offset + len16(&self.exact)));
+                    best = Some((score, pos, offset + len16(&exact)));
                 }
             }
         }
@@ -139,6 +191,18 @@ mod tests {
         let (a, b) = find_loose(text, "said \"don't STOP\"").unwrap();
         assert_eq!(slice16(text, a, b), "said: “Don’t\n stop");
         assert_eq!(find_loose(text, "…"), None);
+    }
+
+    #[test]
+    fn joins_words_split_at_line_ends() {
+        let page = "Хорошо известно. Кто-нибудь рассматрива-\nет какой-\nнибудь well-\nknown способ. A well-known fact, 1990-\n1995.";
+        let mut pages = vec![page.to_string()];
+        mark_line_hyphens(&mut pages);
+        assert_eq!(len16(&pages[0]), len16(page));
+        assert_eq!(tidy(&pages[0]), "Хорошо известно. Кто-нибудь рассматривает какой-нибудь well-known способ. A well-known fact, 1990- 1995.");
+        let quote = Quote::capture(page, 17, 40);
+        assert_eq!(quote.locate(&pages, Pos { section: 0, offset: 17 }).unwrap(), (Pos { section: 0, offset: 17 }, 40));
+        assert!(find_loose(&pages[0], "рассматривает").is_some());
     }
 
     #[test]

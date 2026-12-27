@@ -59,6 +59,8 @@ export const api = {
   link: (book: string, section: number, href: string) => call<Pos | null>('book.link', { book, section, href }),
   search: (book: string, query: string) => call<Hit[]>('book.search', { book, query }),
   parts: (book: string) => call<Part[]>('book.parts', { book }),
+  /** Stored text of a page, where hyphens that only broke a word at a line end are soft. */
+  pdfText: (book: string, section: number) => call<string>('pdf.text', { book, section }),
   indexPdf: (book: string, index: PdfIndex) => call<null>('pdf.index', { book, ...index }),
   setPosition: (book: string, pos: Pos) => call<null>('reading.position', { book, ...pos }),
   recordReading: (book: string, section: number, start: number, end: number, ms: number) =>

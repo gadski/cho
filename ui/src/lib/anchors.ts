@@ -93,6 +93,17 @@ export class TextMap {
   }
 }
 
+/** Puts words together that were split at the end of a line, as `join_lines` in the core does. */
+export function joinLines(text: string): string {
+  return text.replace(/\u00AD(?:[ \t]*\n\s*)?/g, '').replace(/\u2011[ \t]*\n\s*/g, '-');
+}
+
+/** An initial or a short form, whose full stop does not end a sentence. */
+const SHORT = /(?:^|[\s(«“".])(?:(?!I\.)\p{Lu}|Dr|Mr|Mrs|Ms|Prof|St|vs|Дж|Св|Ст|проф|напр|см|ср|рис|табл)\.\s*$/u;
+
+/** A sentence does not end inside brackets, unless one was simply never closed. */
+const openBracket = (s: string) => /\([^()]{0,200}$/.test(s);
+
 /** Grows a span to the full sentences it touches, staying inside `within`. */
 export function sentences(map: TextMap, span: Span, within: Span, lang?: string): Span {
   const text = map.text(within).replace(/\s/g, ' ');
@@ -104,11 +115,12 @@ export function sentences(map: TextMap, span: Span, within: Span, lang?: string)
   }
   let start = span.start;
   let end = span.end;
-  // A question in brackets or a quote does not end the sentence around it: (“Really?”) and so on.
   const parts: { index: number; segment: string }[] = [];
+  // A question in brackets or a quote does not end the sentence around it: (“Really?”) and so on.
+  const goesOn = (before: string, after: string) => /^[\s,;:–—-]*\p{Ll}/u.test(after) && /[?!.…][”"’'»)\]]+\s*$/.test(before);
   for (const { index, segment } of segmenter.segment(text)) {
     const last = parts.at(-1);
-    if (last && /^[\s,;:–—-]*\p{Ll}/u.test(segment) && /[?!.…][”"’'»)\]]+\s*$/.test(last.segment)) last.segment += segment;
+    if (last && (SHORT.test(last.segment) || openBracket(last.segment) || goesOn(last.segment, segment))) last.segment += segment;
     else parts.push({ index, segment });
   }
   for (const { index, segment } of parts) {

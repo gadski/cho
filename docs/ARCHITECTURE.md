@@ -40,7 +40,13 @@ So an offset means the same in Rust and on the page. Two rules keep it that way:
 - After changing what `render.rs` emits, raise `TEXT_VERSION` in that file. Books are then extracted
   again, and positions and highlights are found again by their saved quote and surroundings.
 
-PDF text comes from pdf.js in the web view, once, at import (`pdf.index`).
+PDF text comes from pdf.js in the web view, once, at import (`pdf.index`). `ui/src/lib/pdf-text.ts` finds
+its paragraphs, and its contents: the outline, or else a printed contents page whose lines are links.
+Raise `PDF_TEXT_VERSION` in `store.rs` when that changes, and PDFs are read again when next opened.
+
+A PDF stores printed lines, so words are cut at line ends. The core marks each such hyphen without
+changing the length of the text: a soft hyphen if it only broke the word, U+2011 if it belongs to it.
+`join_lines` puts the words together. Everything meant for reading has been through it.
 
 ## What counts as read
 
@@ -55,7 +61,7 @@ and at least 0.7 seconds. "Mark as read up to this page" is for books read elsew
 | Method | Use |
 | --- | --- |
 | `reading.context` | Position, current chapter, chapters with the share read, read ranges. No book text. |
-| `book.parts` | Chapters for prepared material: `kind`, `words`, `textHash`, all `titles`. Entries under 800 words are joined to the next one. A book without contents is cut into blocks of 5000 words. |
+| `book.parts` | Chapters for prepared material: `kind`, `words`, `textHash`, all `titles`. Entries under 800 words are joined to the next one, and very detailed contents are used only down to the level where entries average 1500 words. A book without contents is cut into blocks of 5000 words. |
 | `book.text` | Text between two places, with `[Image: …]` where an image has a description. |
 | `book.search` | `scope` is `all`, `read` or `unread`. |
 | `book.quote` | Finds a loosely quoted sentence between two places and returns its offsets. |
@@ -63,8 +69,9 @@ and at least 0.7 seconds. "Mark as read up to this page" is for books read elsew
 | `settings.get`, `.set` | Any JSON value by key. |
 
 To avoid spoilers, ask for text only up to `position`, and search with `scope: "read"`.
-Offsets belong to the text of `Core::text`. The image notes in `book.text` are extra, so turn a quote
-from an answer back into a place with `book.quote`, not by counting.
+Offsets count in the stored text (`Core::section_text`). `Core::text` and `book.text` return text for
+reading, with words joined and image notes added, so turn a quote from an answer back into a place
+with `book.quote`, not by counting.
 
 ## The assistant
 

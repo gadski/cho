@@ -2,7 +2,7 @@
 
 use crate::epub::Epub;
 use crate::render::{self, Rendered, TEXT_VERSION};
-use crate::text::{find_loose, len16, slice16, tidy, trim_range, Pos, Quote};
+use crate::text::{self, find_loose, len16, slice16, tidy, trim_range, Pos, Quote};
 use anyhow::{bail, Context, Result};
 use regex::Regex;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
@@ -14,6 +14,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// A page counts as read when it stayed open at least as long as a very fast reader needs.
 const SKIM_WPM: usize = 1200;
+/// Raise it when the text or contents that `pdf-view.ts` sends change, so PDFs are read again.
+const PDF_TEXT_VERSION: i64 = 2;
 /// Text after a position kept to find that position again.
 const POSITION_CONTEXT: usize = 80;
 
@@ -144,7 +146,7 @@ CREATE TABLE books (
     author TEXT NOT NULL,
     language TEXT,
     cover TEXT,
-    text_version INTEGER NOT NULL,  -- 0 until a PDF has been indexed
+    text_version INTEGER NOT NULL,  -- PDFs are read again by the web view when it is below PDF_TEXT_VERSION
     added_at INTEGER NOT NULL,
     opened_at INTEGER,
     removed INTEGER NOT NULL DEFAULT 0
@@ -212,6 +214,8 @@ struct IndexedSection {
     images: Vec<(usize, String)>,
 }
 
+/// Average words per entry below which contents are too detailed to prepare entry by entry.
+const LONG_ENOUGH: usize = 1500;
 /// Entries shorter than this join the chapter that follows them.
 const SHORT_PART: usize = 800;
 /// Size of the blocks used when a book has no table of contents.
@@ -319,7 +323,7 @@ impl Core {
     fn query_books(&self, tail: &str, args: impl rusqlite::Params) -> Result<Vec<Book>> {
         let db = self.db();
         let mut q = db.prepare(&format!(
-            "SELECT id, format, title, author, language, cover, text_version > 0, added_at, opened_at,
+            "SELECT id, format, title, author, language, cover, format = 'epub' OR text_version >= {PDF_TEXT_VERSION}, added_at, opened_at,
                 (SELECT COUNT(*) FROM highlights h WHERE h.book = books.id),
                 (SELECT SUM(len) FROM sections s WHERE s.book = books.id AND s.main),
                 (SELECT SUM(MIN(s.len, CASE WHEN s.idx < p.section THEN s.len ELSE p.start END))
@@ -371,7 +375,7 @@ impl Core {
         id: &str,
         title: Option<String>,
         author: Option<String>,
-        pages: Vec<String>,
+        mut pages: Vec<String>,
         toc: Vec<TocInput>,
         cover: Option<Vec<u8>>,
     ) -> Result<()> {
@@ -382,6 +386,7 @@ impl Core {
             std::fs::write(self.file(id, "cover"), cover)?;
         }
         let count = pages.len();
+        text::mark_line_hyphens(&mut pages);
         let index = Index {
             sections: pages
                 .into_iter()
@@ -406,6 +411,7 @@ impl Core {
 
     /// Swaps in newly extracted text and moves the position and highlights along with it.
     fn replace_index(&self, id: &str, index: &Index) -> Result<()> {
+        let version = if self.book(id)?.format == "pdf" { PDF_TEXT_VERSION } else { TEXT_VERSION };
         let texts: Vec<String> = index.sections.iter().map(|s| s.text.clone()).collect();
         let mut db = self.db();
         let tx = db.transaction()?;
@@ -440,7 +446,7 @@ impl Core {
             }
         }
         write_index(&tx, id, index)?;
-        tx.execute("UPDATE books SET text_version = ?2 WHERE id = ?1", params![id, TEXT_VERSION])?;
+        tx.execute("UPDATE books SET text_version = ?2 WHERE id = ?1", params![id, version])?;
         Ok(tx.commit()?)
     }
 
@@ -488,7 +494,26 @@ impl Core {
     /// Chapters as an assistant should take them: short entries such as "Part I" are joined
     /// to the chapter after them, and a book without contents is cut into even blocks.
     pub fn parts(&self, id: &str) -> Result<Vec<Part>> {
-        let chapters = self.chapters(id)?;
+        let mut chapters = self.chapters(id)?;
+        // Detailed contents list every page or two. Go only as deep as the entries stay long.
+        let end = chapters.last().map(|c| c.end);
+        let deepest = chapters.iter().map(|c| c.depth).max().unwrap_or(0);
+        for depth in (0..deepest).rev() {
+            let body: Vec<&Chapter> = chapters.iter().filter(|c| c.kind == Kind::Body).collect();
+            let mut words = 0;
+            for c in body.iter().filter(|c| c.start < c.end) {
+                words += self.text(id, c.start, c.end)?.split_whitespace().count();
+            }
+            if words >= LONG_ENOUGH * body.len() {
+                break;
+            }
+            chapters.retain(|c| c.depth <= depth);
+            for i in 0..chapters.len() {
+                let start = chapters[i].start;
+                let next = chapters[i + 1..].iter().map(|c| c.start).find(|s| *s > start);
+                chapters[i].end = next.or(end).unwrap_or(start);
+            }
+        }
         let mut out: Vec<Part> = vec![];
         let mut held: Vec<&Chapter> = vec![]; // Short entries waiting for a chapter.
         let part = |titles: Vec<String>, title: String, kind, start, end| -> Result<Part> {
@@ -559,6 +584,12 @@ impl Core {
 
     /// Where a link inside the book leads. `None` means it leaves the book.
     pub fn resolve_link(&self, id: &str, section: usize, href: &str) -> Result<Option<Pos>> {
+        // The web view writes links inside a PDF as "#section:offset".
+        if let Some((s, o)) = href.strip_prefix('#').and_then(|h| h.split_once(':')) {
+            if let (Ok(section), Ok(offset), true) = (s.parse(), o.parse(), self.book(id)?.format == "pdf") {
+                return Ok(Some(Pos { section, offset }));
+            }
+        }
         let from = self.section_path(id, section)?;
         let Some((path, fragment)) = render::resolve(href, &from) else { return Ok(None) };
         let target: Option<usize> = self
@@ -608,13 +639,15 @@ impl Core {
         Ok((Epub::open(&self.file(id, "epub"))?.read(&path)?, media))
     }
 
-    fn section_text(&self, id: &str, section: usize) -> Result<String> {
+    /// The stored text of a section, which offsets count in.
+    pub fn section_text(&self, id: &str, section: usize) -> Result<String> {
         self.db()
             .query_row("SELECT text FROM sections WHERE book = ?1 AND idx = ?2", params![id, section], |r| r.get(0))
             .context("This part of the book does not exist")
     }
 
-    /// The text between two places, across sections.
+    /// The text between two places, across sections, with words that a printed line split put
+    /// together again. It is for reading; do not count offsets in it.
     pub fn text(&self, id: &str, from: Pos, to: Pos) -> Result<String> {
         let db = self.db();
         let mut q = db.prepare(
@@ -626,9 +659,10 @@ impl Core {
             let (idx, text): (usize, String) = (r.get(0)?, r.get(1)?);
             let start = if idx == from.section { from.offset } else { 0 };
             let end = if idx == to.section { to.offset } else { usize::MAX };
+            next_page(&mut out);
             out.push_str(slice16(&text, start, end));
         }
-        Ok(out)
+        Ok(text::join_lines(&out))
     }
 
     /// The same text for an assistant, with `[Image: …]` where an image has a description.
@@ -645,6 +679,7 @@ impl Core {
             let mut at = if idx == from.section { from.offset } else { 0 };
             let end = if idx == to.section { to.offset } else { usize::MAX };
             let first = at;
+            next_page(&mut out);
             for (offset, alt) in images.iter().filter(|(o, _)| *o >= first && *o < end) {
                 out.push_str(slice16(&text, at, *offset));
                 out.push_str(&format!("[Image: {alt}]"));
@@ -652,7 +687,7 @@ impl Core {
             }
             out.push_str(slice16(&text, at, end));
         }
-        Ok(out)
+        Ok(text::join_lines(&out))
     }
 
     /// Finds a quote between two places, ignoring case, spacing and punctuation.
@@ -671,12 +706,11 @@ impl Core {
     }
 
     pub fn search(&self, id: &str, query: &str, scope: Scope, limit: usize) -> Result<Vec<Hit>> {
-        let words: Vec<String> = query.split_whitespace().map(regex::escape).collect();
+        let words: Vec<String> = query.split_whitespace().map(word_pattern).collect();
         if words.is_empty() {
             return Ok(vec![]);
         }
-        // Books use curly quotes; keyboards do not.
-        let pattern = words.join(r"\s+").replace(['\'', '’'], "['’]").replace(['"', '“', '”'], "[\"“”]");
+        let pattern = words.join(r"\s+");
         let pattern = regex::RegexBuilder::new(&pattern).case_insensitive(true).build()?;
         let chapters = self.chapters(id)?;
         let count = self.sections(id)?.len();
@@ -973,6 +1007,25 @@ fn is_side_matter(title: &str) -> bool {
         .unwrap()
     });
     TITLES.is_match(title)
+}
+
+/// Matches a word as books print it: curly quotes, "е" for "ё", and hyphens at line ends.
+fn word_pattern(word: &str) -> String {
+    let letter = |c: char| match c {
+        '\'' | '’' => "['’]".to_string(),
+        '"' | '“' | '”' | '«' | '»' | '„' => "[\"“”«»„]".to_string(),
+        'е' | 'ё' | 'Е' | 'Ё' => "[её]".to_string(),
+        '-' | '‑' => r"[-\u{2010}\u{2011}]\s*".to_string(),
+        c => regex::escape(&c.to_string()),
+    };
+    word.chars().map(letter).collect::<Vec<_>>().join(r"(?:\u{AD}\s*)?")
+}
+
+/// Keeps the last word of a page apart from the first of the next.
+fn next_page(out: &mut String) {
+    if !out.is_empty() && !out.ends_with(char::is_whitespace) {
+        out.push('\n');
+    }
 }
 
 /// Collapses whitespace but keeps a single space at the ends, where a match touches a word.
