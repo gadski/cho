@@ -48,22 +48,18 @@ jobs:
           path: cho.dmg
           if-no-files-found: error
 
-  start:
-    name: start on ${{ matrix.mac }}
+  start-intel:
+    name: start on Intel
     needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { mac: Apple silicon, runner: macos-26, arch: arm64 }
-          - { mac: Intel, runner: macos-26-intel, arch: x86_64 }
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
-    steps:
+    runs-on: macos-26-intel
+    env:
+      ARCH: x86_64
+    steps: &start
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: cho
       - name: Take the app out of the disk image, as a reader would
+        timeout-minutes: 5
         run: |
           hdiutil attach cho.dmg -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg"
           ditto "$RUNNER_TEMP/dmg/cho.app" cho.app
@@ -71,10 +67,11 @@ jobs:
           codesign --verify --deep --strict --verbose=2 cho.app
           lipo cho.app/Contents/MacOS/cho -verify_arch arm64 x86_64
       - name: Check that it starts
+        timeout-minutes: 5
         env:
           CHO_DATA: ${{ runner.temp }}/library
         run: |
-          test "$(uname -m)" = "${{ matrix.arch }}"
+          test "$(uname -m)" = "$ARCH"
           cho.app/Contents/MacOS/cho &
           app=$!
           sleep 20
@@ -84,12 +81,26 @@ jobs:
           kill "$app"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: screen-${{ matrix.arch }}
+          name: screen-${{ env.ARCH }}
           path: screen.png
 
+  start-apple-silicon:
+    name: start on Apple silicon
+    needs: build
+    runs-on: macos-26
+    env:
+      ARCH: arm64
+    steps: *start
+
   release:
-    needs: [build, start]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [build, start-intel, start-apple-silicon]
+    # When GitHub has no Apple silicon machine free, it cancels that job after about 15 minutes.
+    # That does not hold up a release, because the pull request was tested there before it was merged.
+    # A test that ran and failed does.
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
+      needs.build.result == 'success' && needs.start-intel.result == 'success' &&
+      (needs.start-apple-silicon.result == 'success' || needs.start-apple-silicon.result == 'cancelled')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -100,6 +111,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - if: needs.start-apple-silicon.result == 'cancelled'
+        run: echo "::warning::This build was not started on Apple silicon, because GitHub had no machine free."
       - name: See whether this version is already out
         id: version
         run: |

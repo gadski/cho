@@ -138,7 +138,7 @@ cargo test -p cho-core -p cho-ai                      # test the core and the as
 npm --prefix ui run check && npm --prefix ui test     # check and test the interface
 ```
 
-GitHub builds and tests the Mac app for every pull request ([mac-app.yml](.github/workflows/mac-app.yml)). To publish a new version, raise `version` in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, and merge both to `main`.
+GitHub builds and tests the Mac app for every pull request ([mac-app.yml](.github/workflows/mac-app.yml)). To publish a new version, raise `version` in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, and merge both to `main` once the pull request has passed, including the start on Apple silicon.
 
 ## Licence and credits
 
