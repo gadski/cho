@@ -8,6 +8,7 @@ use cho_core::{store::Moves, Pos};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -317,6 +318,14 @@ impl Store {
             .optional()?;
         let Some((material, points, undo)) = row else { return Ok(None) };
         Ok(Some(Prepared { material: serde_json::from_str(&material)?, points: serde_json::from_str(&points)?, can_undo: undo != "[]" }))
+    }
+
+    /// The hashes of the chapters of a book that are prepared.
+    pub fn prepared_chapters(&self, book: &str) -> Result<HashSet<String>> {
+        let db = lock(&self.0);
+        let mut q = db.prepare("SELECT hash FROM chapters WHERE book = ?1")?;
+        let rows = q.query_map([book], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     pub fn save_prepared(&self, book: &str, hash: &str, prompt: i64, model: &str, material: &Value, points: &[Point]) -> Result<()> {

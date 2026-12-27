@@ -108,6 +108,12 @@ impl Assistant {
         })
     }
 
+    /// The chapters whose main points and quiz can be opened at once.
+    pub(crate) fn ready(&self, book: &str) -> Result<Vec<usize>> {
+        let done = self.store.prepared_chapters(book)?;
+        Ok(self.parts(book)?.iter().enumerate().filter(|(_, p)| done.contains(&p.text_hash)).map(|(i, _)| i).collect())
+    }
+
     pub(crate) fn chapter(&self, book: &str, index: usize) -> Result<Value> {
         let part = self.part(book, index)?;
         let mut out = json!({ "part": index, "title": part.title, "status": self.state(book, &part)? });

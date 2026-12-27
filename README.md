@@ -37,7 +37,7 @@ You can switch its comments off in the settings.
 
 ![The chat says that the book takes a question up later, and offers to tell anyway](docs/images/chat.png)
 
-**After a chapter.** You get the main points and a short quiz. If you disagree with a point, argue with it. Nothing changes until you accept. This needs a book with a table of contents.
+**After a chapter.** You get the main points and a short quiz. If you disagree with a point, argue with it. Nothing changes until you accept. To come back to them later, open **Contents** and choose **Points and quiz** beside the chapter. This needs a book with a table of contents.
 
 ![A quiz question with the right answer explained](docs/images/quiz.png)
 
