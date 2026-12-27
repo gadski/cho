@@ -2,7 +2,7 @@
 
 cho is a Mac app for reading EPUB and PDF books. A panda named cho sits in the margin. It explains and translates sentences, talks with you about what you have read, and quizzes you after a chapter. It takes care not to spoil what comes next.
 
-cho is young (version 0.1). There is no download yet, so you [build it yourself](#install), which takes four commands.
+cho is young (version 0.1). [Download it for the Mac](https://github.com/gadski/cho/releases/latest/download/cho.dmg), then see [how to open it the first time](#install).
 
 ![The panda opens a card beside a sentence and points something out](docs/images/panda-notices.png)
 
@@ -37,9 +37,23 @@ The screenshots show excerpts from the *Meditations* of Marcus Aurelius, transla
 
 ## Install
 
+You need macOS 14.2 or later. The download runs on Apple silicon and Intel, but cho is tested by hand on Apple silicon only.
+
+1. Download [cho.dmg](https://github.com/gadski/cho/releases/latest/download/cho.dmg) and open it.
+2. Drag cho to your Applications folder.
+3. Open cho. macOS says that Apple could not verify it. Click **Done**, not **Move to Trash**.
+4. Open **System Settings**, then **Privacy & Security**. Scroll down to **Security** and click **Open Anyway**. The button is there for about an hour after step 3.
+5. Enter your password, then open cho.
+6. Drop a book on the window.
+
+You do steps 3 to 5 once for each version you download. macOS shows this warning because cho is not registered with Apple, which needs a paid developer account. On macOS 14, skip steps 3 and 4: hold Control, click cho, and choose **Open**. If you would rather not do this, build cho yourself.
+
+cho does not update itself. New versions appear on the [releases page](https://github.com/gadski/cho/releases).
+
+### Build it yourself
+
 You need:
 
-- macOS 14.2 or later. cho is tested on Apple silicon only.
 - Apple's Command Line Tools: `xcode-select --install`
 - [Rust](https://rustup.rs) 1.93 or later
 - [Node.js](https://nodejs.org) 22.13 or later
@@ -123,6 +137,8 @@ ui/node_modules/.bin/tauri dev                        # run the app while you ch
 cargo test -p cho-core -p cho-ai                      # test the core and the assistant
 npm --prefix ui run check && npm --prefix ui test     # check and test the interface
 ```
+
+GitHub builds and tests the Mac app for every pull request ([mac-app.yml](.github/workflows/mac-app.yml)). To publish a new version, raise `version` in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, and merge both to `main`.
 
 ## Licence and credits
 
