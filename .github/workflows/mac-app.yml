@@ -123,14 +123,17 @@ jobs:
           test "$(version)" = 0.0.1
           python3 -m http.server 4712 --bind 127.0.0.1 --directory rehearsal &
           server=$!
-          "$app/Contents/MacOS/cho" 2>&1 | tee old.log &
+          curl --silent --fail --output /dev/null --retry 60 --retry-delay 1 --retry-all-errors --max-time 5 http://127.0.0.1:4712/latest.json
+          # Opened as from the Finder, so that macOS judges cho by its own permissions and not by those of this script.
+          touch old.log
+          open --env CHO_DATA="$CHO_DATA" --stdout "$PWD/old.log" --stderr "$PWD/old.log" "$app"
           for _ in $(seq 60); do
             sleep 1
-            if test "$(version)" != 0.0.1; then break; fi
+            if test "$(version)" != 0.0.1 || grep -q failed old.log; then break; fi
           done
           # The new version has started by now, unless macOS is waiting for an answer about the Keychain.
           sleep 15
-          version
+          cat old.log
           test "$(version)" = "$(jq -r .version rehearsal/latest.json)"
           codesign --verify --deep --strict --verbose=2 "$app"
           pgrep -lf "$app/Contents/MacOS/cho"
