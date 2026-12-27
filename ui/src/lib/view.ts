@@ -24,6 +24,8 @@ export interface Place {
   first: boolean; last: boolean;
   /** Where the free margin begins in window coordinates, or null if the window is too narrow. */
   margin: number | null;
+  /** The strip at the right edge of the window is free. A PDF page that is zoomed in covers it. */
+  gutter: boolean;
   /** More text on screen: a printed page can hold the end of one chapter and the start of another. */
   rest?: Spot[];
 }

@@ -433,7 +433,7 @@
     const mood: Mood = card ? (cardThinking ? 'thinking' : 'open') : moment ? 'comment' : 'rest';
     const size = { rest: 38, comment: 34, thinking: 30, open: 44 }[mood];
     if (!place) return { mood, size, style: '' };
-    if (place.margin === null) return { mood, size, style: `left:${width - (chat ? side : 0) - 61}px;top:${REST_TOP}px` };
+    if (place.margin === null) return { mood, size, style: `left:${width - side - (moment ? 66 : 61)}px;top:${moment ? 56 : REST_TOP}px` };
     const left = place.margin + MARGIN_GAP;
     if (card) {
       // The paws hang over the edge. Without them the chin rests on it.
@@ -446,8 +446,8 @@
   /** Changes when the panda takes another place, where it rises. */
   const perch = $derived(`${side} ${card ? card.key : moment ? `${moment.part}.${moment.moment.index}` : ''}`);
 
-  /** Beside original pages without a margin there is no place that is free of text. */
-  const homeless = $derived(printed && strip);
+  /** A PDF page that is zoomed in leaves no place that is free of text. */
+  const homeless = $derived(!!place && strip && !place.gutter);
   const asleep = $derived(!!settings?.charm && !status && !homeless && panda.mood === 'rest' && !chat && !panel && !selected && !active && !end?.open);
   let move = $state<Move | null>(null);
   const spot = $derived(place && `${place.section} ${place.start}`);

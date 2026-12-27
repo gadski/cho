@@ -470,6 +470,7 @@ export class PdfView implements BookView {
         first: this.scroller.scrollTop < 2,
         last: this.scroller.scrollTop + this.scroller.clientHeight > this.scroller.scrollHeight - 2,
         margin: this.margin === null ? null : this.host.getBoundingClientRect().left + this.margin,
+        gutter: this.host.clientWidth - this.left - this.width >= EDGE,
       },
       moved,
     );
