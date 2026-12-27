@@ -5,6 +5,7 @@
   import { assist, type Follow, type Moment, type Page, type Part, type Quote, type Range, type Settings } from './lib/assist';
   import { Conversation } from './lib/conversation.svelte';
   import { charm } from './lib/charm';
+  import { idle, type Move } from './lib/idle';
   import { MARGIN_GAP, THEMES, type Size, type Theme } from './lib/design';
   import type { BookView, Box, Place, Selected, Shown, Spot, Style } from './lib/view';
   import { deleteWithUndo, minutesLeft } from './lib/actions';
@@ -332,7 +333,7 @@
       end = { part: before.part, open: false };
     }
     const next = found.moments[0];
-    if (!next || !charm.mayGlow() || selected || active || panel || card || chat || end?.open) return;
+    if (!next || homeless || !charm.mayGlow() || selected || active || panel || card || chat || end?.open) return;
     const box = view?.boxOf(next);
     if (!box || found.part === null) return;
     moment = { part: found.part, moment: next, box };
@@ -411,37 +412,48 @@
   }
 
   const STRIP = 'left:calc((100vw - var(--side)) / 2);bottom:10px;transform:translateX(-50%)';
-  /** Answers stay this far down, so that the panda fits above them. */
+  /** Menus and answers stay this far down, so that the panda fits above them. */
   const CARD_TOP = 102;
-  const topOf = (box: Box, tall: number, least = 64) => Math.min(Math.max(box.top - 8, least), Math.max(least, height - tall - 72));
+  const topOf = (box: Box, tall: number) => Math.min(Math.max(box.top - 8, CARD_TOP), Math.max(CARD_TOP, height - tall - 72));
   /** Beside the sentence when there is a margin, else in the strip under the page. */
-  function beside(box: Box, tall: number, least?: number): string {
+  function beside(box: Box, tall: number): string {
     if (!place || place.margin === null) return STRIP;
-    return `left:${place.margin + MARGIN_GAP}px;top:${topOf(box, tall, least)}px`;
+    return `left:${place.margin + MARGIN_GAP}px;top:${topOf(box, tall)}px`;
   }
+  /** The panda rests in a 48px square, which ends above the menus. */
+  const REST_TOP = 58;
   const strip = $derived(place?.margin === null);
 
   /** A wide window makes room for the chat. A narrow one lets it cover the page. */
   const side = $derived(chat && width >= 900 ? 392 : 0);
 
-  /** The panda rests low in the margin, and sits by its sentence or on the edge of the open card. */
+  /** The panda rests at the top of the margin with its chin on the first line, and sits by its sentence or on the edge of the open card. */
   const panda = $derived.by((): { mood: Mood; size: number; style: string } => {
     const mood: Mood = card ? (cardThinking ? 'thinking' : 'open') : moment ? 'comment' : 'rest';
-    const size = { rest: 32, comment: 34, thinking: 30, open: 44 }[mood];
+    const size = { rest: 38, comment: 34, thinking: 30, open: 44 }[mood];
     if (!place) return { mood, size, style: '' };
-    const low = height - 128;
-    if (place.margin === null) return { mood, size, style: `left:${width - (chat ? side : 0) - 66}px;top:${low}px` };
+    if (place.margin === null) return { mood, size, style: `left:${width - (chat ? side : 0) - 61}px;top:${REST_TOP}px` };
     const left = place.margin + MARGIN_GAP;
     if (card) {
       // The paws hang over the edge. Without them the chin rests on it.
       const above = size * PANDA_RATIO - (mood === 'open' ? 6 : 1);
-      return { mood, size, style: `left:${left + 14}px;top:${topOf(card.box, cardTall, CARD_TOP) - above}px;width:${size}px;height:${size * PANDA_RATIO}px` };
+      return { mood, size, style: `left:${left + 14}px;top:${topOf(card.box, cardTall) - above}px;width:${size}px;height:${size * PANDA_RATIO}px` };
     }
-    if (moment) return { mood, size, style: `left:${left - 8}px;top:${Math.max(60, (moment.box.top + moment.box.bottom) / 2 - 29)}px` };
-    return { mood, size, style: `left:${left - 8}px;top:${low}px` };
+    if (moment) return { mood, size, style: `left:${left - 8}px;top:${Math.max(56, (moment.box.top + moment.box.bottom) / 2 - 29)}px` };
+    return { mood, size, style: `left:${left - 3}px;top:${REST_TOP}px` };
   });
   /** Changes when the panda takes another place, where it rises. */
   const perch = $derived(`${side} ${card ? card.key : moment ? `${moment.part}.${moment.moment.index}` : ''}`);
+
+  /** Beside original pages without a margin there is no place that is free of text. */
+  const homeless = $derived(printed && strip);
+  const asleep = $derived(!!settings?.charm && !status && !homeless && panda.mood === 'rest' && !chat && !panel && !selected && !active && !end?.open);
+  let move = $state<Move | null>(null);
+  const spot = $derived(place && `${place.section} ${place.start}`);
+  $effect(() => {
+    void spot; // Each page starts with a pause, so nothing moves while the reader flips.
+    if (asleep) return idle((next) => (move = next));
+  });
 
   // ---- Life cycle -----------------------------------------------------------------------
 
@@ -624,7 +636,7 @@
 
 {#if card}
   {#key card.key}
-    <Answer {card} {talk} {page} {strip} style={beside(card.box, cardTall, CARD_TOP)} bind:tall={cardTall} bind:thinking={cardThinking} {copy}
+    <Answer {card} {talk} {page} {strip} style={beside(card.box, cardTall)} bind:tall={cardTall} bind:thinking={cardThinking} {copy}
       close={() => { card = null; view?.clearSelection(); }} chat={() => { card = null; chat = true; }} />
   {/key}
 {:else if selected}
@@ -652,10 +664,10 @@
   </div>
 {/if}
 
-{#if settings?.charm && place && !status && !(chat && strip) && !(card && strip)}
+{#if settings?.charm && place && !status && !homeless && !(chat && strip) && !(card && strip)}
   <button class={['charm', panda.mood]} style={panda.style}
     aria-label={moment ? 'cho has a comment on this page' : 'Discuss the book'} onclick={touchCharm}>
-    {#key perch}<span><Panda mood={panda.mood} size={panda.size} twitch={panda.mood === 'comment'} /></span>{/key}
+    {#key perch}<span><Panda mood={panda.mood} size={panda.size} twitch={panda.mood === 'comment'} {move} /></span>{/key}
   </button>
 {/if}
 
@@ -724,7 +736,7 @@
   .charm { position: fixed; z-index: 7; width: 58px; height: 58px; padding: 0; border: 0; border-radius: 50%; background: none; }
   .charm span { width: 100%; height: 100%; display: grid; place-items: center; border-radius: 50%; animation: pop 0.45s cubic-bezier(0.3, 0.9, 0.4, 1); }
   .charm.comment span { background: var(--tint); }
-  .charm.rest { opacity: 0.75; }
+  .charm.rest { width: 48px; height: 48px; opacity: 0.75; }
   .charm.rest:hover { opacity: 1; }
   @keyframes pop { from { transform: translateY(14px) scaleY(0.4); opacity: 0; } }
   .strip { flex-direction: row; width: auto; }
