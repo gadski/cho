@@ -84,6 +84,8 @@ jobs:
     env:
       ARCH: x86_64
     steps: &start
+      - id: machine
+        run: echo "found=true" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: cho
@@ -154,17 +156,20 @@ jobs:
     runs-on: macos-26
     env:
       ARCH: arm64
+    outputs:
+      machine: ${{ steps.machine.outputs.found }}
     steps: *start
 
   release:
     needs: [build, start-intel, start-apple-silicon]
-    # When GitHub has no Apple silicon machine free, it cancels that job after about 15 minutes.
+    # When GitHub has no Apple silicon machine free, it gives up on that job after about 15 minutes, and
+    # does not say so in the result. But then the job has no output, because not even its first step ran.
     # That does not hold up a release, because the pull request was tested there before it was merged.
     # A test that ran and failed does.
     if: >-
       !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
       needs.build.result == 'success' && needs.start-intel.result == 'success' &&
-      (needs.start-apple-silicon.result == 'success' || needs.start-apple-silicon.result == 'cancelled')
+      (needs.start-apple-silicon.result == 'success' || needs.start-apple-silicon.outputs.machine != 'true')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -175,7 +180,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - if: needs.start-apple-silicon.result == 'cancelled'
+      - if: needs.start-apple-silicon.result != 'success'
         run: echo "::warning::This build was not started on Apple silicon, because GitHub had no machine free."
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
