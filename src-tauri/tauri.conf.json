@@ -1,0 +1,34 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "cho",
+  "identifier": "app.cho.reader",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build",
+    "devUrl": "http://localhost:4710",
+    "frontendDist": "../ui/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "cho", "width": 1360, "height": 860, "minWidth": 560, "minHeight": 420,
+        "titleBarStyle": "Overlay", "hiddenTitle": true, "trafficLightPosition": { "x": 20, "y": 28 }
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' book: ipc: http://ipc.localhost; img-src 'self' book: data: blob:; font-src 'self' book: data: blob:; style-src 'self' 'unsafe-inline' book:; frame-src 'self'; object-src 'none'",
+      "dangerousDisableAssetCspModification": ["style-src"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "category": "Education",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "fileAssociations": [
+      { "ext": ["epub"], "mimeType": "application/epub+zip", "role": "Viewer", "rank": "Alternate" },
+      { "ext": ["pdf"], "mimeType": "application/pdf", "role": "Viewer", "rank": "Alternate" }
+    ],
+    "macOS": { "minimumSystemVersion": "14.2", "signingIdentity": "-" }
+  }
+}

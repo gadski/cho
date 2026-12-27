@@ -1,0 +1,1051 @@
+//! The library on disk: a SQLite database plus an untouched copy of every imported book.
+
+use crate::epub::Epub;
+use crate::render::{self, Rendered, TEXT_VERSION};
+use crate::text::{find_loose, len16, slice16, tidy, trim_range, Pos, Quote};
+use anyhow::{bail, Context, Result};
+use regex::Regex;
+use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex, MutexGuard};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// A page counts as read when it stayed open at least as long as a very fast reader needs.
+const SKIM_WPM: usize = 1200;
+/// Text after a position kept to find that position again.
+const POSITION_CONTEXT: usize = 80;
+
+pub struct Core {
+    db: Mutex<Connection>,
+    dir: PathBuf,
+    /// URL prefix under which the shell serves [`Core::resource`].
+    base: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Book {
+    pub id: String,
+    pub format: String,
+    pub title: String,
+    pub author: String,
+    pub language: Option<String>,
+    pub cover: Option<String>,
+    /// PDFs are indexed by the web view after import; until then they have no text.
+    pub indexed: bool,
+    pub added_at: i64,
+    pub opened_at: Option<i64>,
+    /// How far the reading position is into the book, from 0 to 1.
+    pub progress: f64,
+    pub highlights: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SectionInfo {
+    pub path: String,
+    pub len: usize,
+    /// False for notes, index, copyright and the like, which progress leaves out.
+    pub main: bool,
+}
+
+/// A table of contents entry. Its text runs from `start` to `end`, where the next entry begins.
+#[derive(Debug, Clone, Serialize)]
+pub struct Chapter {
+    pub index: usize,
+    pub depth: usize,
+    pub title: String,
+    pub start: Pos,
+    pub end: Pos,
+    pub kind: Kind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Body,
+    Front,
+    Back,
+    Notes,
+}
+
+/// A stretch worth its own summary and quiz: a chapter with the short entries before it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Part {
+    /// Title of the longest entry.
+    pub title: String,
+    /// Every entry joined into this part, such as "Part I" and "Chapter 1".
+    pub titles: Vec<String>,
+    pub kind: Kind,
+    pub start: Pos,
+    pub end: Pos,
+    pub words: usize,
+    /// Changes when the text does, so prepared material can be keyed by it.
+    pub text_hash: String,
+}
+
+/// Which text a search may look at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Scope {
+    #[default]
+    All,
+    Read,
+    Unread,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Highlight {
+    pub id: String,
+    pub book: String,
+    pub book_title: String,
+    pub section: usize,
+    pub start: usize,
+    pub end: usize,
+    pub text: String,
+    pub chapter: Option<String>,
+    pub color: String,
+    pub note: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TocInput {
+    pub depth: usize,
+    pub title: String,
+    pub section: usize,
+    #[serde(default)]
+    pub offset: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Hit {
+    pub section: usize,
+    pub start: usize,
+    pub end: usize,
+    pub before: String,
+    pub exact: String,
+    pub after: String,
+    pub chapter: Option<String>,
+}
+
+fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+}
+
+const SCHEMA: &str = "
+CREATE TABLE books (
+    id TEXT PRIMARY KEY,            -- SHA-256 of the file, so the same file is the same book
+    format TEXT NOT NULL,
+    title TEXT NOT NULL,
+    author TEXT NOT NULL,
+    language TEXT,
+    cover TEXT,
+    text_version INTEGER NOT NULL,  -- 0 until a PDF has been indexed
+    added_at INTEGER NOT NULL,
+    opened_at INTEGER,
+    removed INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE sections (
+    book TEXT NOT NULL REFERENCES books(id),
+    idx INTEGER NOT NULL,
+    path TEXT NOT NULL,
+    len INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    images TEXT NOT NULL,           -- JSON list of [offset, alternative text]
+    main INTEGER NOT NULL,          -- 0 for notes, index and the like; see is_side_matter
+    PRIMARY KEY (book, idx)
+) WITHOUT ROWID;
+CREATE TABLE toc (
+    book TEXT NOT NULL REFERENCES books(id),
+    idx INTEGER NOT NULL,
+    depth INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    section INTEGER NOT NULL,
+    start INTEGER NOT NULL,
+    PRIMARY KEY (book, idx)
+) WITHOUT ROWID;
+CREATE TABLE positions (
+    book TEXT PRIMARY KEY REFERENCES books(id),
+    section INTEGER NOT NULL,
+    start INTEGER NOT NULL,
+    context TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE TABLE read_ranges (
+    book TEXT NOT NULL REFERENCES books(id),
+    section INTEGER NOT NULL,
+    start INTEGER NOT NULL,
+    end INTEGER NOT NULL,
+    PRIMARY KEY (book, section, start)
+) WITHOUT ROWID;
+CREATE TABLE highlights (
+    id TEXT PRIMARY KEY,
+    book TEXT NOT NULL REFERENCES books(id),
+    section INTEGER NOT NULL,
+    start INTEGER NOT NULL,
+    end INTEGER NOT NULL,
+    exact TEXT NOT NULL,
+    prefix TEXT NOT NULL,
+    suffix TEXT NOT NULL,
+    color TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX highlights_place ON highlights(book, section, start);
+CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+PRAGMA user_version = 1;
+";
+
+/// Everything extracted from a book file that ends up in the database.
+struct Index {
+    sections: Vec<IndexedSection>,
+    toc: Vec<(usize, String, Pos)>,
+}
+
+struct IndexedSection {
+    path: String,
+    text: String,
+    images: Vec<(usize, String)>,
+}
+
+/// Entries shorter than this join the chapter that follows them.
+const SHORT_PART: usize = 800;
+/// Size of the blocks used when a book has no table of contents.
+const BLOCK_WORDS: usize = 5000;
+
+impl Core {
+    pub fn open(dir: &Path, base: &str) -> Result<Self> {
+        std::fs::create_dir_all(dir.join("books"))?;
+        let db = Connection::open(dir.join("cho.db"))?;
+        db.pragma_update(None, "journal_mode", "WAL")?;
+        db.pragma_update(None, "foreign_keys", true)?;
+        let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        match version {
+            0 => db.execute_batch(&format!("BEGIN;{SCHEMA}COMMIT;"))?,
+            1 => {}
+            _ => bail!("This library was made by a newer version of cho"),
+        }
+        Ok(Core { db: Mutex::new(db), dir: dir.to_path_buf(), base: base.to_string() })
+    }
+
+    fn db(&self) -> MutexGuard<'_, Connection> {
+        self.db.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn file(&self, id: &str, format: &str) -> PathBuf {
+        self.dir.join("books").join(format!("{id}.{format}"))
+    }
+
+    // ---- Library -----------------------------------------------------------------------
+
+    /// Copies a book into the library. Importing the same file again returns the same book,
+    /// and brings back its highlights if it had been removed.
+    pub fn import(&self, path: &Path) -> Result<Book> {
+        let data = std::fs::read(path).with_context(|| format!("Cannot read {}", path.display()))?;
+        let format = if data.starts_with(b"PK") {
+            "epub"
+        } else if data[..data.len().min(1024)].windows(5).any(|w| w == b"%PDF-") {
+            "pdf"
+        } else {
+            bail!("cho opens EPUB and PDF files, and this is neither");
+        };
+        let id: String = hash(&data);
+        let known = self
+            .db()
+            .execute("UPDATE books SET removed = 0 WHERE id = ?1", [&id])?;
+        let file = self.file(&id, format);
+        if known > 0 && file.exists() {
+            return self.book(&id);
+        }
+        let partial = file.with_extension("part");
+        std::fs::write(&partial, &data)?;
+        std::fs::rename(&partial, &file)?;
+        if known > 0 {
+            return self.book(&id);
+        }
+
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let result = self.add(&id, format, &file, &stem);
+        if result.is_err() {
+            let _ = std::fs::remove_file(&file);
+        }
+        result?;
+        self.book(&id)
+    }
+
+    fn add(&self, id: &str, format: &str, file: &Path, stem: &str) -> Result<()> {
+        let insert = "INSERT INTO books (id, format, title, author, language, cover, text_version, added_at)
+                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)";
+        if format == "pdf" {
+            let none: Option<String> = None;
+            self.db().execute(insert, params![id, format, stem, "", none, none, 0, now()])?;
+            return Ok(());
+        }
+        let mut epub = Epub::open(file)?;
+        let index = index_epub(&mut epub);
+        let title = if epub.title.is_empty() { stem } else { &epub.title };
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        tx.execute(
+            insert,
+            params![id, format, title, epub.author, epub.language, epub.cover, TEXT_VERSION, now()],
+        )?;
+        write_index(&tx, id, &index)?;
+        Ok(tx.commit()?)
+    }
+
+    /// Hides the book and deletes cho's copy of the file. Highlights stay in the database.
+    pub fn remove(&self, id: &str) -> Result<()> {
+        let book = self.book(id)?;
+        self.db().execute("UPDATE books SET removed = 1 WHERE id = ?1", [id])?;
+        let _ = std::fs::remove_file(self.file(id, &book.format));
+        Ok(())
+    }
+
+    pub fn books(&self) -> Result<Vec<Book>> {
+        self.query_books("WHERE removed = 0 ORDER BY COALESCE(opened_at, added_at) DESC", [])
+    }
+
+    pub fn book(&self, id: &str) -> Result<Book> {
+        self.query_books("WHERE id = ?1 AND removed = 0", [id])?
+            .pop()
+            .context("This book is not in the library")
+    }
+
+    fn query_books(&self, tail: &str, args: impl rusqlite::Params) -> Result<Vec<Book>> {
+        let db = self.db();
+        let mut q = db.prepare(&format!(
+            "SELECT id, format, title, author, language, cover, text_version > 0, added_at, opened_at,
+                (SELECT COUNT(*) FROM highlights h WHERE h.book = books.id),
+                (SELECT SUM(len) FROM sections s WHERE s.book = books.id AND s.main),
+                (SELECT SUM(MIN(s.len, CASE WHEN s.idx < p.section THEN s.len ELSE p.start END))
+                 FROM positions p JOIN sections s ON s.book = p.book AND s.idx <= p.section
+                 WHERE p.book = books.id AND s.main)
+             FROM books {tail}"
+        ))?;
+        let rows = q.query_map(args, |r| {
+            let id: String = r.get(0)?;
+            let total: Option<f64> = r.get(10)?;
+            let done: Option<f64> = r.get(11)?;
+            let cover: Option<String> = r.get(5)?;
+            Ok(Book {
+                cover: cover.map(|_| format!("{}/{id}/__cover", self.base)),
+                id,
+                format: r.get(1)?,
+                title: r.get(2)?,
+                author: r.get(3)?,
+                language: r.get(4)?,
+                indexed: r.get(6)?,
+                added_at: r.get(7)?,
+                opened_at: r.get(8)?,
+                highlights: r.get(9)?,
+                progress: match (done, total) {
+                    (Some(d), Some(t)) if t > 0.0 => (d / t).min(1.0),
+                    _ => 0.0,
+                },
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Call when a book is opened for reading. Re-extracts its text if the rules have changed.
+    pub fn touch(&self, id: &str) -> Result<()> {
+        let book = self.book(id)?;
+        let version: i64 =
+            self.db().query_row("SELECT text_version FROM books WHERE id = ?1", [id], |r| r.get(0))?;
+        if book.format == "epub" && version != TEXT_VERSION {
+            let index = index_epub(&mut Epub::open(&self.file(id, "epub"))?);
+            self.replace_index(id, &index)?;
+        }
+        self.db().execute("UPDATE books SET opened_at = ?2 WHERE id = ?1", params![id, now()])?;
+        Ok(())
+    }
+
+    /// Stores the text of a PDF, one section per page. The web view calls this once.
+    pub fn index_pdf(
+        &self,
+        id: &str,
+        title: Option<String>,
+        author: Option<String>,
+        pages: Vec<String>,
+        toc: Vec<TocInput>,
+        cover: Option<Vec<u8>>,
+    ) -> Result<()> {
+        if self.book(id)?.format != "pdf" {
+            bail!("Only PDF text comes from the web view");
+        }
+        if let Some(cover) = &cover {
+            std::fs::write(self.file(id, "cover"), cover)?;
+        }
+        let count = pages.len();
+        let index = Index {
+            sections: pages
+                .into_iter()
+                .enumerate()
+                .map(|(i, text)| IndexedSection { path: (i + 1).to_string(), text, images: vec![] })
+                .collect(),
+            toc: toc
+                .into_iter()
+                .filter(|t| t.section < count)
+                .map(|t| (t.depth, t.title, Pos { section: t.section, offset: t.offset }))
+                .collect(),
+        };
+        self.replace_index(id, &index)?;
+        let text = |s: Option<String>| s.map(|s| tidy(&s)).filter(|s| !s.is_empty());
+        self.db().execute(
+            "UPDATE books SET title = COALESCE(?2, title), author = COALESCE(?3, author),
+                cover = COALESCE(?4, cover) WHERE id = ?1",
+            params![id, text(title), text(author), cover.map(|_| "__cover")],
+        )?;
+        Ok(())
+    }
+
+    /// Swaps in newly extracted text and moves the position and highlights along with it.
+    fn replace_index(&self, id: &str, index: &Index) -> Result<()> {
+        let texts: Vec<String> = index.sections.iter().map(|s| s.text.clone()).collect();
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let highlights: Vec<(String, usize, usize, Quote)> = tx
+            .prepare("SELECT id, section, start, exact, prefix, suffix FROM highlights WHERE book = ?1")?
+            .query_map([id], |r| {
+                let quote = Quote { exact: r.get(3)?, prefix: r.get(4)?, suffix: r.get(5)? };
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, quote))
+            })?
+            .collect::<Result<_, _>>()?;
+        for (hid, section, offset, quote) in highlights {
+            // An unmatched highlight keeps its old place; its saved text is still correct.
+            if let Some((pos, end)) = quote.locate(&texts, Pos { section, offset }) {
+                tx.execute(
+                    "UPDATE highlights SET section = ?2, start = ?3, end = ?4 WHERE id = ?1",
+                    params![hid, pos.section, pos.offset, end],
+                )?;
+            }
+        }
+        let position: Option<(usize, usize, String)> = tx
+            .query_row("SELECT section, start, context FROM positions WHERE book = ?1", [id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .optional()?;
+        if let Some((section, offset, exact)) = position {
+            let quote = Quote { exact, prefix: String::new(), suffix: String::new() };
+            if let Some((pos, _)) = quote.locate(&texts, Pos { section, offset }) {
+                tx.execute(
+                    "UPDATE positions SET section = ?2, start = ?3 WHERE book = ?1",
+                    params![id, pos.section, pos.offset],
+                )?;
+            }
+        }
+        write_index(&tx, id, index)?;
+        tx.execute("UPDATE books SET text_version = ?2 WHERE id = ?1", params![id, TEXT_VERSION])?;
+        Ok(tx.commit()?)
+    }
+
+    // ---- Content -----------------------------------------------------------------------
+
+    pub fn sections(&self, id: &str) -> Result<Vec<SectionInfo>> {
+        let db = self.db();
+        let mut q = db.prepare("SELECT path, len, main FROM sections WHERE book = ?1 ORDER BY idx")?;
+        let rows = q.query_map([id], |r| Ok(SectionInfo { path: r.get(0)?, len: r.get(1)?, main: r.get(2)? }))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn chapters(&self, id: &str) -> Result<Vec<Chapter>> {
+        let sections = self.sections(id)?;
+        let last = Pos {
+            section: sections.len().saturating_sub(1),
+            offset: sections.last().map_or(0, |s| s.len),
+        };
+        let db = self.db();
+        let mut q = db.prepare("SELECT depth, title, section, start FROM toc WHERE book = ?1 ORDER BY idx")?;
+        let mut out: Vec<Chapter> = q
+            .query_map([id], |r| {
+                let start = Pos { section: r.get(2)?, offset: r.get(3)? };
+                let title: String = r.get(1)?;
+                let kind = if !is_side_matter(&title) {
+                    Kind::Body
+                } else if is_notes(&title) {
+                    Kind::Notes
+                } else {
+                    Kind::Back
+                };
+                Ok(Chapter { index: 0, depth: r.get(0)?, title, start, end: last, kind })
+            })?
+            .collect::<Result<_, _>>()?;
+        let starts: Vec<Pos> = out.iter().map(|c| c.start).collect();
+        for (i, c) in out.iter_mut().enumerate() {
+            c.index = i;
+            c.end = starts[i + 1..].iter().copied().find(|s| *s > c.start).unwrap_or(last);
+        }
+        let body = out.iter().position(|c| c.kind == Kind::Body).unwrap_or(0);
+        out[..body].iter_mut().filter(|c| c.kind == Kind::Back).for_each(|c| c.kind = Kind::Front);
+        Ok(out)
+    }
+
+    /// Chapters as an assistant should take them: short entries such as "Part I" are joined
+    /// to the chapter after them, and a book without contents is cut into even blocks.
+    pub fn parts(&self, id: &str) -> Result<Vec<Part>> {
+        let chapters = self.chapters(id)?;
+        let mut out: Vec<Part> = vec![];
+        let mut held: Vec<&Chapter> = vec![]; // Short entries waiting for a chapter.
+        let part = |titles: Vec<String>, title: String, kind, start, end| -> Result<Part> {
+            let text = self.text(id, start, end)?;
+            let words = text.split_whitespace().count();
+            Ok(Part { title, titles, kind, start, end, words, text_hash: hash(text.as_bytes()) })
+        };
+        for (i, c) in chapters.iter().enumerate() {
+            if c.start == c.end {
+                continue;
+            }
+            let start = held.first().map_or(c.start, |h| h.start);
+            let words = self.text(id, c.start, c.end)?.split_whitespace().count();
+            let follows = chapters[i + 1..].iter().find(|n| n.start >= c.end);
+            if c.kind == Kind::Body && words < SHORT_PART {
+                if follows.is_some_and(|n| n.kind == Kind::Body) {
+                    held.push(c);
+                    continue;
+                }
+                if let Some(last) = out.last_mut().filter(|p| p.kind == Kind::Body && p.end == start) {
+                    let joined = held.drain(..).chain([c]).map(|c| c.title.clone());
+                    let titles = last.titles.iter().cloned().chain(joined).collect();
+                    *last = part(titles, last.title.clone(), last.kind, last.start, c.end)?;
+                    continue;
+                }
+            }
+            let titles = held.drain(..).chain([c]).map(|c| c.title.clone()).collect();
+            out.push(part(titles, c.title.clone(), c.kind, start, c.end)?);
+        }
+        if !chapters.is_empty() {
+            return Ok(out);
+        }
+
+        let (mut first, mut words) = (0, 0);
+        let sections = self.sections(id)?;
+        for (i, s) in sections.iter().enumerate() {
+            words += self.section_text(id, i)?.split_whitespace().count();
+            if words >= BLOCK_WORDS || i + 1 == sections.len() {
+                let title = if first == i { format!("{}", i + 1) } else { format!("{}–{}", first + 1, i + 1) };
+                let end = Pos { section: i, offset: s.len };
+                out.push(part(vec![title.clone()], title, Kind::Body, Pos { section: first, offset: 0 }, end)?);
+                (first, words) = (i + 1, 0);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The current chapter's title and how many characters of it are left.
+    pub fn chapter_left(&self, id: &str) -> Result<Option<(String, usize)>> {
+        let Some(pos) = self.position(id)? else { return Ok(None) };
+        let chapters = self.chapters(id)?;
+        let Some(chapter) = chapter_at(&chapters, pos) else { return Ok(None) };
+        let left = len16(&self.text(id, pos, chapter.end)?);
+        Ok(Some((chapter.title.clone(), left)))
+    }
+
+    pub fn section_html(&self, id: &str, section: usize) -> Result<Rendered> {
+        let path = self.section_path(id, section)?;
+        let source = Epub::open(&self.file(id, "epub"))?.read_text(&path)?;
+        Ok(render::render(&source, &path, &format!("{}/{id}", self.base)))
+    }
+
+    fn section_path(&self, id: &str, section: usize) -> Result<String> {
+        self.db()
+            .query_row("SELECT path FROM sections WHERE book = ?1 AND idx = ?2", params![id, section], |r| r.get(0))
+            .context("This part of the book does not exist")
+    }
+
+    /// Where a link inside the book leads. `None` means it leaves the book.
+    pub fn resolve_link(&self, id: &str, section: usize, href: &str) -> Result<Option<Pos>> {
+        let from = self.section_path(id, section)?;
+        let Some((path, fragment)) = render::resolve(href, &from) else { return Ok(None) };
+        let target: Option<usize> = self
+            .db()
+            .query_row("SELECT idx FROM sections WHERE book = ?1 AND path = ?2 ORDER BY idx LIMIT 1", params![id, path], |r| r.get(0))
+            .optional()?;
+        let Some(section) = target else { return Ok(None) };
+        let offset = match fragment {
+            Some(f) => self.section_html(id, section)?.ids.get(&f).copied().unwrap_or(0),
+            None => 0,
+        };
+        Ok(Some(Pos { section, offset }))
+    }
+
+    /// Serves `/<book id>/<path>` for the web view: images, fonts, styles and PDF files.
+    /// Never serves markup, so nothing from a book can run as a page of the app.
+    pub fn resource(&self, url_path: &str) -> Result<(Vec<u8>, &'static str)> {
+        let url_path = percent_encoding::percent_decode_str(url_path).decode_utf8()?;
+        let (id, path) = url_path.trim_start_matches('/').split_once('/').context("No such file")?;
+        let book = self.book(id)?;
+        if path == "__file" && book.format == "pdf" {
+            return Ok((std::fs::read(self.file(id, "pdf"))?, "application/pdf"));
+        }
+        if path == "__cover" && book.format == "pdf" {
+            return Ok((std::fs::read(self.file(id, "cover"))?, "image/jpeg"));
+        }
+        let path = if path == "__cover" {
+            self.db().query_row("SELECT COALESCE(cover, '') FROM books WHERE id = ?1", [id], |r| r.get::<_, String>(0))?
+        } else {
+            path.to_string()
+        };
+        let extension = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+        let media = match extension.as_str() {
+            "jpg" | "jpeg" => "image/jpeg",
+            "png" => "image/png",
+            "gif" => "image/gif",
+            "webp" => "image/webp",
+            "avif" => "image/avif",
+            "svg" => "image/svg+xml",
+            "css" => "text/css",
+            "otf" => "font/otf",
+            "ttf" => "font/ttf",
+            "woff" => "font/woff",
+            "woff2" => "font/woff2",
+            _ => bail!("No such file"),
+        };
+        Ok((Epub::open(&self.file(id, "epub"))?.read(&path)?, media))
+    }
+
+    fn section_text(&self, id: &str, section: usize) -> Result<String> {
+        self.db()
+            .query_row("SELECT text FROM sections WHERE book = ?1 AND idx = ?2", params![id, section], |r| r.get(0))
+            .context("This part of the book does not exist")
+    }
+
+    /// The text between two places, across sections.
+    pub fn text(&self, id: &str, from: Pos, to: Pos) -> Result<String> {
+        let db = self.db();
+        let mut q = db.prepare(
+            "SELECT idx, text FROM sections WHERE book = ?1 AND idx BETWEEN ?2 AND ?3 ORDER BY idx",
+        )?;
+        let mut rows = q.query(params![id, from.section, to.section])?;
+        let mut out = String::new();
+        while let Some(r) = rows.next()? {
+            let (idx, text): (usize, String) = (r.get(0)?, r.get(1)?);
+            let start = if idx == from.section { from.offset } else { 0 };
+            let end = if idx == to.section { to.offset } else { usize::MAX };
+            out.push_str(slice16(&text, start, end));
+        }
+        Ok(out)
+    }
+
+    /// The same text for an assistant, with `[Image: …]` where an image has a description.
+    pub fn text_with_images(&self, id: &str, from: Pos, to: Pos) -> Result<String> {
+        let db = self.db();
+        let mut q = db.prepare(
+            "SELECT idx, text, images FROM sections WHERE book = ?1 AND idx BETWEEN ?2 AND ?3 ORDER BY idx",
+        )?;
+        let mut rows = q.query(params![id, from.section, to.section])?;
+        let mut out = String::new();
+        while let Some(r) = rows.next()? {
+            let (idx, text): (usize, String) = (r.get(0)?, r.get(1)?);
+            let images: Vec<(usize, String)> = serde_json::from_str(&r.get::<_, String>(2)?)?;
+            let mut at = if idx == from.section { from.offset } else { 0 };
+            let end = if idx == to.section { to.offset } else { usize::MAX };
+            let first = at;
+            for (offset, alt) in images.iter().filter(|(o, _)| *o >= first && *o < end) {
+                out.push_str(slice16(&text, at, *offset));
+                out.push_str(&format!("[Image: {alt}]"));
+                at = *offset;
+            }
+            out.push_str(slice16(&text, at, end));
+        }
+        Ok(out)
+    }
+
+    /// Finds a quote between two places, ignoring case, spacing and punctuation.
+    /// The result is a section with offsets, ready for [`Core::add_highlight`].
+    pub fn find_quote(&self, id: &str, from: Pos, to: Pos, quote: &str) -> Result<Option<(usize, usize, usize)>> {
+        let count = self.sections(id)?.len();
+        for section in from.section..count.min(to.section + 1) {
+            let text = self.section_text(id, section)?;
+            let start = if section == from.section { from.offset } else { 0 };
+            let end = if section == to.section { to.offset } else { usize::MAX };
+            if let Some((a, b)) = find_loose(slice16(&text, start, end), quote) {
+                return Ok(Some((section, start + a, start + b)));
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn search(&self, id: &str, query: &str, scope: Scope, limit: usize) -> Result<Vec<Hit>> {
+        let words: Vec<String> = query.split_whitespace().map(regex::escape).collect();
+        if words.is_empty() {
+            return Ok(vec![]);
+        }
+        // Books use curly quotes; keyboards do not.
+        let pattern = words.join(r"\s+").replace(['\'', '’'], "['’]").replace(['"', '“', '”'], "[\"“”]");
+        let pattern = regex::RegexBuilder::new(&pattern).case_insensitive(true).build()?;
+        let chapters = self.chapters(id)?;
+        let count = self.sections(id)?.len();
+        let ranges = self.read_ranges(id)?;
+        let mut hits = vec![];
+        for section in 0..count {
+            let text = self.section_text(id, section)?;
+            for m in pattern.find_iter(&text) {
+                let start = len16(&text[..m.start()]);
+                let end = start + len16(m.as_str());
+                let read = ranges.iter().any(|&(s, a, b)| s == section && a <= start && end <= b);
+                if (scope == Scope::Read && !read) || (scope == Scope::Unread && read) {
+                    continue;
+                }
+                hits.push(Hit {
+                    section,
+                    start,
+                    end,
+                    before: tidy_edges(slice16(&text, start.saturating_sub(50), start)),
+                    exact: tidy(m.as_str()),
+                    after: tidy_edges(slice16(&text, end, end + 70)),
+                    chapter: chapter_at(&chapters, Pos { section, offset: start }).map(|c| c.title.clone()),
+                });
+                if hits.len() == limit {
+                    return Ok(hits);
+                }
+            }
+        }
+        Ok(hits)
+    }
+
+    // ---- Reading -----------------------------------------------------------------------
+
+    pub fn position(&self, id: &str) -> Result<Option<Pos>> {
+        let db = self.db();
+        let row = db.query_row("SELECT section, start FROM positions WHERE book = ?1", [id], |r| {
+            Ok(Pos { section: r.get(0)?, offset: r.get(1)? })
+        });
+        Ok(row.optional()?)
+    }
+
+    pub fn set_position(&self, id: &str, pos: Pos) -> Result<()> {
+        let text = self.section_text(id, pos.section)?;
+        let context = slice16(&text, pos.offset, pos.offset + POSITION_CONTEXT);
+        self.db().execute(
+            "INSERT OR REPLACE INTO positions (book, section, start, context, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, pos.section, pos.offset, context, now()],
+        )?;
+        Ok(())
+    }
+
+    /// Reports that a stretch of text was on screen for a while. It counts as read only if
+    /// that was long enough, so flipping through pages does not. Returns whether it counted.
+    pub fn record_reading(&self, id: &str, section: usize, start: usize, end: usize, ms: u64) -> Result<bool> {
+        let text = self.section_text(id, section)?;
+        let words = slice16(&text, start, end).split_whitespace().count();
+        let end = end.min(len16(&text));
+        if start >= end || ms < (words * 60_000 / SKIM_WPM).max(700) as u64 {
+            return Ok(false);
+        }
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        // Join every stored range that touches the new one.
+        let (from, to): (Option<usize>, Option<usize>) = tx.query_row(
+            "SELECT MIN(start), MAX(end) FROM read_ranges
+             WHERE book = ?1 AND section = ?2 AND start <= ?4 + 2 AND end + 2 >= ?3",
+            params![id, section, start, end],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let from = from.map_or(start, |f| f.min(start));
+        let to = to.map_or(end, |t| t.max(end));
+        tx.execute(
+            "DELETE FROM read_ranges WHERE book = ?1 AND section = ?2 AND start >= ?3 AND end <= ?4",
+            params![id, section, from, to],
+        )?;
+        tx.execute("INSERT INTO read_ranges VALUES (?1, ?2, ?3, ?4)", params![id, section, from, to])?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Marks everything up to a place as read, for when the reader knows the book already.
+    pub fn mark_read(&self, id: &str, to: Pos) -> Result<()> {
+        let sections = self.sections(id)?;
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        for (i, s) in sections.iter().enumerate().take(to.section + 1) {
+            let mut end = if i == to.section { to.offset.min(s.len) } else { s.len };
+            // Keep whatever was already read past this place.
+            let past: Option<usize> = tx.query_row(
+                "SELECT MAX(end) FROM read_ranges WHERE book = ?1 AND section = ?2 AND start <= ?3",
+                params![id, i, end],
+                |r| r.get(0),
+            )?;
+            end = end.max(past.unwrap_or(0));
+            tx.execute("DELETE FROM read_ranges WHERE book = ?1 AND section = ?2 AND start <= ?3", params![id, i, end])?;
+            if end > 0 {
+                tx.execute("INSERT INTO read_ranges VALUES (?1, ?2, 0, ?3)", params![id, i, end])?;
+            }
+        }
+        Ok(tx.commit()?)
+    }
+
+    /// `(section, start, end)` of everything read so far, in reading order.
+    pub fn read_ranges(&self, id: &str) -> Result<Vec<(usize, usize, usize)>> {
+        let db = self.db();
+        let mut q = db.prepare("SELECT section, start, end FROM read_ranges WHERE book = ?1 ORDER BY section, start")?;
+        let rows = q.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Share of the text between two places that has been read, from 0 to 1.
+    pub fn read_share(&self, id: &str, from: Pos, to: Pos) -> Result<f64> {
+        let sections = self.sections(id)?;
+        let window = |section: usize| {
+            let start = if section == from.section { from.offset } else { 0 };
+            let end = if section == to.section { to.offset } else { sections[section].len };
+            (start, end)
+        };
+        let last = to.section.min(sections.len().saturating_sub(1));
+        let total: usize = (from.section..=last).map(window).map(|(a, b)| b.saturating_sub(a)).sum();
+        let read: usize = self
+            .read_ranges(id)?
+            .into_iter()
+            .filter(|(s, ..)| (from.section..=last).contains(s))
+            .map(|(s, a, b)| {
+                let (start, end) = window(s);
+                b.min(end).saturating_sub(a.max(start))
+            })
+            .sum();
+        Ok(if total == 0 { 0.0 } else { read as f64 / total as f64 })
+    }
+
+    // ---- Highlights --------------------------------------------------------------------
+
+    pub fn add_highlight(&self, id: &str, section: usize, start: usize, end: usize, color: &str, note: &str) -> Result<Highlight> {
+        let text = self.section_text(id, section)?;
+        let (start, end) = trim_range(&text, start, end);
+        if start == end {
+            bail!("There is no text to highlight here");
+        }
+        let existing: Option<String> = self
+            .db()
+            .query_row(
+                "SELECT id FROM highlights WHERE book = ?1 AND section = ?2 AND start = ?3 AND end = ?4",
+                params![id, section, start, end],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(hid) = existing {
+            return self.update_highlight(&hid, Some(color), (!note.is_empty()).then_some(note));
+        }
+        let quote = Quote::capture(&text, start, end);
+        let hid = uuid::Uuid::new_v4().to_string();
+        self.db().execute(
+            "INSERT INTO highlights VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![hid, id, section, start, end, quote.exact, quote.prefix, quote.suffix, color, note, now()],
+        )?;
+        self.highlight(&hid)
+    }
+
+    pub fn update_highlight(&self, hid: &str, color: Option<&str>, note: Option<&str>) -> Result<Highlight> {
+        self.db().execute(
+            "UPDATE highlights SET color = COALESCE(?2, color), note = COALESCE(?3, note) WHERE id = ?1",
+            params![hid, color, note],
+        )?;
+        self.highlight(hid)
+    }
+
+    pub fn delete_highlight(&self, hid: &str) -> Result<()> {
+        self.db().execute("DELETE FROM highlights WHERE id = ?1", [hid])?;
+        Ok(())
+    }
+
+    pub fn highlight(&self, hid: &str) -> Result<Highlight> {
+        self.query_highlights("h.id = ?1", [hid])?.pop().context("This highlight no longer exists")
+    }
+
+    /// Highlights of one book, or of all books, in book order. `query` searches text and notes.
+    pub fn highlights(&self, book: Option<&str>, query: &str) -> Result<Vec<Highlight>> {
+        let all = self.query_highlights("?1 IS NULL OR h.book = ?1", [book])?;
+        // SQLite only lowercases ASCII, and Russian needs more than that.
+        let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+        Ok(all
+            .into_iter()
+            .filter(|h| {
+                let hay = format!("{} {} {}", h.text, h.note, h.book_title).to_lowercase();
+                words.iter().all(|w| hay.contains(w))
+            })
+            .collect())
+    }
+
+    /// Highlights as a Markdown document, grouped by book and chapter.
+    pub fn highlights_markdown(&self, book: Option<&str>) -> Result<String> {
+        let mut out = String::new();
+        let (mut in_book, mut in_chapter) = (String::new(), None);
+        for h in self.highlights(book, "")? {
+            if h.book != in_book {
+                let author = self.book(&h.book)?.author;
+                let by = if author.is_empty() { String::new() } else { format!("\n\n{author}") };
+                out.push_str(&format!("# {}{by}\n\n", h.book_title));
+                (in_book, in_chapter) = (h.book.clone(), None);
+            }
+            if h.chapter != in_chapter {
+                if let Some(title) = &h.chapter {
+                    out.push_str(&format!("## {title}\n\n"));
+                }
+                in_chapter = h.chapter.clone();
+            }
+            out.push_str(&format!("> {}\n\n", h.text));
+            if !h.note.is_empty() {
+                out.push_str(&format!("{}\n\n", h.note));
+            }
+        }
+        Ok(out)
+    }
+
+    fn query_highlights(&self, filter: &str, args: impl rusqlite::Params) -> Result<Vec<Highlight>> {
+        let db = self.db();
+        let mut q = db.prepare(&format!(
+            "SELECT h.id, h.book, b.title, h.section, h.start, h.end, h.exact, h.color, h.note, h.created_at,
+                (SELECT t.title FROM toc t WHERE t.book = h.book AND (t.section, t.start) <= (h.section, h.start)
+                 ORDER BY t.section DESC, t.start DESC, t.idx DESC LIMIT 1)
+             FROM highlights h JOIN books b ON b.id = h.book
+             WHERE b.removed = 0 AND ({filter})
+             ORDER BY b.title, h.book, h.section, h.start"
+        ))?;
+        let rows = q.query_map(args, |r: &Row| {
+            Ok(Highlight {
+                id: r.get(0)?,
+                book: r.get(1)?,
+                book_title: r.get(2)?,
+                section: r.get(3)?,
+                start: r.get(4)?,
+                end: r.get(5)?,
+                text: tidy(&r.get::<_, String>(6)?),
+                color: r.get(7)?,
+                note: r.get(8)?,
+                created_at: r.get(9)?,
+                chapter: r.get(10)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    // ---- Settings ----------------------------------------------------------------------
+
+    pub fn setting(&self, key: &str) -> Result<Option<serde_json::Value>> {
+        let raw: Option<String> = self
+            .db()
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0))
+            .optional()?;
+        Ok(raw.map(|s| serde_json::from_str(&s)).transpose()?)
+    }
+
+    pub fn set_setting(&self, key: &str, value: &serde_json::Value) -> Result<()> {
+        self.db().execute("INSERT OR REPLACE INTO settings VALUES (?1, ?2)", params![key, value.to_string()])?;
+        Ok(())
+    }
+}
+
+/// The entry a place belongs to: the last one that starts at or before it.
+pub fn chapter_at(chapters: &[Chapter], pos: Pos) -> Option<&Chapter> {
+    chapters.iter().filter(|c| c.start <= pos).max_by_key(|c| (c.start, c.index))
+}
+
+fn is_notes(title: &str) -> bool {
+    let title = title.to_lowercase();
+    ["note", "index", "bibliograph", "reference", "source", "works cited", "примечани", "сноск", "указател", "литератур", "библиограф", "источник"]
+        .iter()
+        .any(|w| title.contains(w))
+}
+
+fn hash(data: &[u8]) -> String {
+    Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Recognises parts nobody reads front to back, by their usual English and Russian titles.
+fn is_side_matter(title: &str) -> bool {
+    static TITLES: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?ix)^\W*(
+            (front\s|back\s)?cover | (half[\s-]?)?title(\s?page)? | copyright.* | (table\sof\s)?contents | dedication
+            | (end|foot)?notes | notes\s(on|and)\s(sources|references|further).* | a?\s?note\son\s(the\s)?(sources|type).*
+            | (subject\s|name\s|general\s)?index | (selected\s)?bibliography | references | works\scited | sources
+            | acknowledge?ments? | about\sthe\s(authors?|publisher|translator) | (also|other\s(books|titles|works))(\sby.*)?
+            | further\sreading | glossary | (illustration|image|photo|text|picture)?\s?(credits|permissions)
+            | discover\smore | praise\sfor.* | newsletter.*
+            | обложка | титул(ьный\sлист)? | (содержание|оглавление) | посвящение | примечания | сноски | комментарии
+            | (предметный\s|именной\s|алфавитный\s)?указатель | (список\sлитературы|литература|библиография|источники)
+            | благодарност[иь] | об\sавтор(е|ах) | глоссарий | выходные\sданные
+            )\W*$",
+        )
+        .unwrap()
+    });
+    TITLES.is_match(title)
+}
+
+/// Collapses whitespace but keeps a single space at the ends, where a match touches a word.
+fn tidy_edges(s: &str) -> String {
+    let mut out = tidy(s);
+    if s.starts_with(char::is_whitespace) {
+        out.insert(0, ' ');
+    }
+    if s.ends_with(char::is_whitespace) && !out.ends_with(' ') {
+        out.push(' ');
+    }
+    out
+}
+
+fn index_epub(epub: &mut Epub) -> Index {
+    let spine = epub.spine.clone();
+    // A missing or broken file becomes an empty section, so the rest stays readable.
+    let mut rendered: Vec<Rendered> = spine
+        .iter()
+        .map(|p| epub.read_text(p).map(|s| render::render(&s, p, "")).unwrap_or_default())
+        .collect();
+    let mut toc: Vec<(usize, String, Pos)> = epub
+        .toc()
+        .into_iter()
+        .filter_map(|t| {
+            let section = spine.iter().position(|p| *p == t.path)?;
+            let offset = t.fragment.and_then(|f| rendered[section].ids.get(&f).copied()).unwrap_or(0);
+            Some((t.depth, t.title, Pos { section, offset }))
+        })
+        .collect();
+    if toc.is_empty() {
+        toc = rendered
+            .iter()
+            .enumerate()
+            .filter_map(|(section, r)| Some((0, r.heading.clone()?, Pos { section, offset: 0 })))
+            .collect();
+    }
+    let sections = spine
+        .into_iter()
+        .zip(rendered.drain(..))
+        .map(|(path, r)| IndexedSection { path, text: r.text, images: r.images })
+        .collect();
+    Index { sections, toc }
+}
+
+fn write_index(tx: &Transaction, id: &str, index: &Index) -> Result<()> {
+    tx.execute("DELETE FROM sections WHERE book = ?1", [id])?;
+    tx.execute("DELETE FROM toc WHERE book = ?1", [id])?;
+    for (i, IndexedSection { path, text, images }) in index.sections.iter().enumerate() {
+        // A file can hold several entries; the one at its middle speaks for it.
+        let len = len16(text);
+        let middle = Pos { section: i, offset: len / 2 };
+        let entry = index.toc.iter().filter(|t| t.2 <= middle).max_by_key(|t| t.2);
+        let main = !entry.is_some_and(|t| is_side_matter(&t.1));
+        tx.execute("INSERT INTO sections VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)", params![id, i, path, len, text, serde_json::to_string(images)?, main])?;
+    }
+    for (i, (depth, title, pos)) in index.toc.iter().enumerate() {
+        tx.execute("INSERT INTO toc VALUES (?1, ?2, ?3, ?4, ?5, ?6)", params![id, i, depth, title, pos.section, pos.offset])?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_side_matter;
+
+    #[test]
+    fn tells_side_matter_from_chapters() {
+        for t in ["Notes", "INDEX", "A Note on Sources and Methods", "About the Author", "Other Titles", "Also by Debra Fine", "Примечания", "Copyright © 2024"] {
+            assert!(is_side_matter(t), "{t}");
+        }
+        for t in ["Afterword", "Notes from Underground", "Chapter 2: Index Funds", "Prologue", "Введение", "Sources of Power"] {
+            assert!(!is_side_matter(t), "{t}");
+        }
+    }
+}

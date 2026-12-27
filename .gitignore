@@ -1,0 +1,8 @@
+/target
+node_modules
+/ui/dist
+/ui/public/pdfjs
+/sample_books
+.DS_Store
+/.dev-data
+/src-tauri/gen

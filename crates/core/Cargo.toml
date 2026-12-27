@@ -1,0 +1,24 @@
+[package]
+name = "cho-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+base64 = "0.22"
+ego-tree = "0.11"
+encoding_rs = "0.8"
+percent-encoding = "2"
+regex = "1"
+roxmltree = "0.21"
+rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }
+scraper = "0.29"
+sha2 = "0.11"
+uuid = { version = "1", features = ["v4"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+tempfile = "3"

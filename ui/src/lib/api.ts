@@ -1,0 +1,109 @@
+// Typed access to the Rust core. Inside the app calls go through Tauri; in a plain browser
+// they go to the dev bridge.
+import { invoke, isTauri } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
+
+export interface Pos { section: number; offset: number }
+export interface Book {
+  id: string; format: 'epub' | 'pdf'; title: string; author: string; language: string | null;
+  cover: string | null; indexed: boolean; addedAt: number; openedAt: number | null;
+  progress: number; highlights: number;
+}
+export interface SectionInfo { path: string; len: number; main: boolean }
+export interface Chapter { index: number; depth: number; title: string; start: Pos; end: Pos; kind: 'body' | 'front' | 'back' | 'notes' }
+export interface Highlight {
+  id: string; book: string; bookTitle: string; section: number; start: number; end: number;
+  text: string; chapter: string | null; note: string; createdAt: number;
+}
+export interface Hit {
+  section: number; start: number; end: number;
+  before: string; exact: string; after: string; chapter: string | null;
+}
+export interface OpenBook {
+  book: Book; sections: SectionInfo[]; chapters: Chapter[]; position: Pos | null; highlights: Highlight[];
+}
+export interface Section {
+  html: string; len: number; stylesheets: string[]; styles: string[];
+  bodyClass: string; lang: string | null; dir: string | null;
+}
+export interface PdfIndex {
+  title: string | null; author: string | null; pages: string[];
+  toc: { depth: number; title: string; section: number; offset: number }[]; cover: string | null;
+}
+
+export const inApp = isTauri();
+/** Where files from inside books are served. */
+export const BOOK_URL = inApp ? 'book://localhost' : '/book';
+
+async function call<T>(method: string, params: object = {}): Promise<T> {
+  if (inApp) return invoke<T>('call', { method, params });
+  const response = await fetch(`/api/${method}`, {
+    method: 'POST',
+    headers: { 'X-Cho': '1' },
+    body: JSON.stringify(params),
+  });
+  const body = await response.json();
+  if (!response.ok) throw body;
+  return body as T;
+}
+
+export const api = {
+  books: () => call<Book[]>('library.list'),
+  importBook: (path: string) => call<Book>('library.import', { path }),
+  chapterLeft: (book: string) => call<[string, number] | null>('library.chapter', { book }),
+  removeBook: (book: string) => call<null>('library.remove', { book }),
+  open: (book: string) => call<OpenBook>('book.open', { book }),
+  section: (book: string, section: number) => call<Section>('book.section', { book, section }),
+  link: (book: string, section: number, href: string) => call<Pos | null>('book.link', { book, section, href }),
+  search: (book: string, query: string) => call<Hit[]>('book.search', { book, query }),
+  indexPdf: (book: string, index: PdfIndex) => call<null>('pdf.index', { book, ...index }),
+  setPosition: (book: string, pos: Pos) => call<null>('reading.position', { book, ...pos }),
+  recordReading: (book: string, section: number, start: number, end: number, ms: number) =>
+    call<boolean>('reading.record', { book, section, start, end, ms: Math.round(ms) }),
+  markRead: (book: string, pos: Pos) => call<null>('reading.mark', { book, ...pos }),
+  highlightsMarkdown: (book: string | null) => call<string>('highlights.markdown', { book }),
+  highlights: (query = '') => call<Highlight[]>('highlights.list', { query }),
+  addHighlight: (h: { book: string; section: number; start: number; end: number; note?: string }) =>
+    call<Highlight>('highlights.add', h),
+  updateHighlight: (id: string, change: { note?: string }) =>
+    call<Highlight>('highlights.update', { id, ...change }),
+  deleteHighlight: (id: string) => call<null>('highlights.delete', { id }),
+  setting: <T>(key: string) => call<T | null>('settings.get', { key }),
+  setSetting: (key: string, value: unknown) => call<null>('settings.set', { key, value }),
+};
+
+export async function pickBooks(): Promise<string[]> {
+  if (inApp) return invoke<string[]>('pick_books');
+  const path = prompt('Path of an EPUB or PDF file');
+  return path ? [path] : [];
+}
+
+export async function saveText(name: string, text: string): Promise<boolean> {
+  if (inApp) return invoke<boolean>('save_text', { name, text });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([text], { type: 'text/markdown' }));
+  link.download = name;
+  link.click();
+  return true;
+}
+
+export function openUrl(url: string) {
+  if (inApp) void invoke('open_url', { url }).catch(console.error);
+  else window.open(url, '_blank', 'noopener');
+}
+
+/** Books dropped on the window or opened from Finder. */
+export async function onIncomingBooks(add: (paths: string[]) => void, hover: (over: boolean) => void) {
+  if (!inApp) return;
+  const opened = async () => {
+    const paths = await invoke<string[]>('take_opened');
+    if (paths.length) add(paths);
+  };
+  await listen('books-opened', opened);
+  await opened();
+  await getCurrentWebview().onDragDropEvent(({ payload }) => {
+    hover(payload.type === 'enter' || payload.type === 'over');
+    if (payload.type === 'drop' && payload.paths.length) add(payload.paths);
+  });
+}

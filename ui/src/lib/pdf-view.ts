@@ -1,0 +1,364 @@
+// Shows a PDF as a scrolling column of pages. Each page is one section of the book.
+import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
+import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
+import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
+import { TextMap, type Span } from './anchors';
+import { api, BOOK_URL, type Book, type Highlight, type OpenBook, type PdfIndex, type Pos } from './api';
+import { MARGIN, placeColumn } from './design';
+import { Pointer } from './pointer';
+import { flash, paint, type BookView, type Shown, type ViewEvents } from './view';
+
+pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+
+const PAGE_WIDTH = 820;
+const PAGE_GAP = 16;
+
+async function load(book: string): Promise<PDFDocumentProxy> {
+  const response = await fetch(`${BOOK_URL}/${book}/__file`);
+  if (!response.ok) throw new Error('The PDF file is missing');
+  const assets = new URL('/pdfjs/', location.href).href;
+  return pdfjs.getDocument({
+    data: await response.arrayBuffer(),
+    cMapUrl: `${assets}cmaps/`,
+    standardFontDataUrl: `${assets}standard_fonts/`,
+    wasmUrl: `${assets}wasm/`,
+    iccUrl: `${assets}iccs/`,
+  }).promise;
+}
+
+type TextContent = Awaited<ReturnType<PDFPageProxy['getTextContent']>>;
+
+/** Must match what `Page.render` leaves in the text layer. */
+function pageText(content: TextContent): string {
+  return content.items.map((i) => ('str' in i ? i.str + (i.hasEOL ? '\n' : '') : '')).join('');
+}
+
+/** Where on its page an outline entry points, as a text offset: the first text at or below its target. */
+function targetOffset(content: TextContent, dest: unknown[]): number {
+  const kind = (dest[1] as { name?: string } | undefined)?.name;
+  const [x, y] = kind === 'XYZ' ? [dest[2], dest[3]] : kind === 'FitH' || kind === 'FitBH' ? [null, dest[2]] : [null, null];
+  if (typeof y !== 'number') return 0;
+  const left = typeof x === 'number' ? x - 5 : -Infinity;
+  let offset = 0;
+  for (const item of content.items) {
+    if (!('str' in item)) continue;
+    if (item.str.trim() && item.transform[5] <= y && item.transform[4] >= left) return offset;
+    offset += item.str.length + (item.hasEOL ? 1 : 0);
+  }
+  return 0;
+}
+
+/** Reads the text, contents and first page of a PDF so the core can store them. */
+export async function readPdf(book: string, progress: (done: number) => void): Promise<PdfIndex> {
+  const pdf = await load(book);
+  try {
+    const pages: string[] = [];
+    const contents: TextContent[] = [];
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const content = await page.getTextContent();
+      contents.push(content);
+      pages.push(pageText(content));
+      progress(i / pdf.numPages);
+    }
+    const toc: PdfIndex['toc'] = [];
+    type Outline = Awaited<ReturnType<PDFDocumentProxy['getOutline']>>;
+    const walk = async (items: Outline, depth: number) => {
+      for (const item of items ?? []) {
+        try {
+          const dest = typeof item.dest === 'string' ? await pdf.getDestination(item.dest) : item.dest;
+          const target = dest?.[0];
+          const section = typeof target === 'number' ? target : await pdf.getPageIndex(target);
+          const offset = contents[section] ? targetOffset(contents[section], dest ?? []) : 0;
+          if (item.title.trim()) toc.push({ depth, title: item.title.trim(), section, offset });
+        } catch {
+          // An entry that points nowhere is left out.
+        }
+        await walk(item.items, depth + 1);
+      }
+    };
+    await walk(await pdf.getOutline(), 0);
+    const info = (await pdf.getMetadata()).info as { Title?: string; Author?: string };
+    return {
+      title: info.Title ?? null, author: info.Author ?? null, pages, toc,
+      cover: await cover(await pdf.getPage(1)),
+    };
+  } finally {
+    await pdf.loadingTask.destroy();
+  }
+}
+
+async function cover(page: PDFPageProxy): Promise<string | null> {
+  try {
+    const viewport = page.getViewport({ scale: 400 / page.getViewport({ scale: 1 }).width });
+    const canvas = document.createElement('canvas');
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+    await page.render({ canvas, viewport }).promise;
+    return canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
+  } catch {
+    return null;
+  }
+}
+
+class Page {
+  map: TextMap | null = null;
+  private task: RenderTask | null = null;
+  private ticket = 0;
+
+  constructor(readonly index: number, readonly el: HTMLElement) {}
+
+  async render(pdf: PDFDocumentProxy, width: number) {
+    if (this.ticket) return;
+    const ticket = (this.ticket = Date.now() + Math.random());
+    const page = await pdf.getPage(this.index + 1);
+    const base = page.getViewport({ scale: 1 });
+    const viewport = page.getViewport({ scale: width / base.width });
+    if (ticket !== this.ticket) return;
+    this.el.style.height = `${viewport.height}px`;
+
+    const canvas = document.createElement('canvas');
+    const ratio = window.devicePixelRatio || 1;
+    canvas.width = Math.floor(viewport.width * ratio);
+    canvas.height = Math.floor(viewport.height * ratio);
+    const layer = document.createElement('div');
+    layer.className = 'textLayer';
+    layer.style.setProperty('--total-scale-factor', String(viewport.scale));
+    this.el.replaceChildren(canvas, layer);
+
+    this.task = page.render({ canvas, viewport, transform: [ratio, 0, 0, ratio, 0, 0] });
+    this.task.promise.catch(() => {}); // Rejects when cancelled.
+    const content = await page.getTextContent();
+    if (ticket !== this.ticket) return;
+    await new pdfjs.TextLayer({ textContentSource: content, container: layer, viewport }).render();
+    if (ticket !== this.ticket) return;
+    for (const br of layer.querySelectorAll('br')) br.after('\n');
+    this.map = new TextMap(layer);
+    if (this.map.length !== pageText(content).length) {
+      console.error(`Text offsets differ on PDF page ${this.index + 1}`);
+    }
+  }
+
+  clear() {
+    this.ticket = 0;
+    this.task?.cancel();
+    this.task = null;
+    this.map = null;
+    this.el.replaceChildren();
+  }
+}
+
+export class PdfView implements BookView {
+  private pdf: PDFDocumentProxy | null = null;
+  private pages: Page[] = [];
+  private highlights: Highlight[];
+  private scroller = document.createElement('div');
+  private width = 0;
+  private left = 0;
+  private margin: number | null = null;
+  private pointer: Pointer;
+  private anchor: Pos = { section: 0, offset: 0 };
+  private ready: Promise<void>;
+  /** Scroll events caused by the view itself are not the reader moving. */
+  private quietUntil = 0;
+  private settle: ReturnType<typeof setTimeout> | undefined;
+  private resizer: ResizeObserver;
+  private gone = false;
+
+  constructor(
+    private host: HTMLElement,
+    private book: OpenBook,
+    private style: Shown,
+    private events: ViewEvents,
+  ) {
+    this.highlights = book.highlights;
+    this.scroller.className = 'pdf';
+    this.scroller.tabIndex = -1;
+    host.append(this.scroller);
+    this.ready = this.start();
+    this.resizer = new ResizeObserver(() => void this.ready.then(() => this.resize()));
+    this.resizer.observe(host);
+    this.scroller.addEventListener('scroll', () => this.onScroll(), { passive: true });
+    this.pointer = new Pointer({
+      doc: document,
+      events,
+      highlights: () => this.highlights,
+      root: this.scroller,
+      layerAt: (node) => {
+        const page = node && this.pages.find((p) => p.map?.root.contains(node));
+        return page ? { map: page.map!, section: page.index } : null;
+      },
+      blockAt: ({ map }) => ({ start: 0, end: map.length }),
+      origin: () => ({ x: 0, y: 0 }),
+      blank: () => events.select(null),
+    });
+  }
+
+  private async start() {
+    const pdf = await load(this.book.book.id);
+    if (this.gone) return void pdf.loadingTask.destroy();
+    this.pdf = pdf;
+    this.fit();
+    // Most PDFs have one page size; the others correct themselves when drawn.
+    const first = (await pdf.getPage(1)).getViewport({ scale: 1 });
+    for (let i = 0; i < pdf.numPages; i++) {
+      const el = document.createElement('div');
+      el.className = 'pdf-page';
+      el.style.width = `${this.width}px`;
+      el.style.marginLeft = `${this.left}px`;
+      el.style.height = `${(this.width * first.height) / first.width}px`;
+      this.pages.push(new Page(i, el));
+    }
+    this.scroller.append(...this.pages.map((p) => p.el));
+  }
+
+  private fit() {
+    const room = this.host.clientWidth;
+    // Shrink the page a little rather than lose the margin next to it.
+    const base = room - MARGIN >= 560 ? Math.min(PAGE_WIDTH, room - MARGIN - 80) : room - 48;
+    this.width = Math.round(base * this.style.zoom);
+    const place = placeColumn(room, this.width);
+    this.left = Math.max(24, place.margin ? place.left : Math.floor((room - this.width) / 2));
+    this.margin = place.margin ? this.left + this.width : null;
+  }
+
+  async goTo(pos: Pos, mark?: Span) {
+    await this.ready;
+    if (this.gone || !this.pages.length) return;
+    this.anchor = { section: Math.min(pos.section, this.pages.length - 1), offset: pos.offset };
+    await this.restore();
+    if (mark) flash(window, this.pages[this.anchor.section].map?.range(mark) ?? null);
+    this.report(true);
+    this.scroller.focus({ preventScroll: true });
+  }
+
+  /** Scrolls to the anchor. Pages above may change height as they draw, so it settles twice. */
+  private async restore() {
+    const page = this.pages[this.anchor.section];
+    for (let pass = 0; pass < 2; pass++) {
+      this.quietUntil = performance.now() + 250;
+      this.scroller.scrollTop = page.el.offsetTop - PAGE_GAP;
+      await this.draw();
+    }
+    const box = this.anchor.offset > 0 ? page.map?.rect(this.anchor.offset) : null;
+    if (box) {
+      this.quietUntil = performance.now() + 250;
+      this.scroller.scrollTop += box.top - this.scroller.getBoundingClientRect().top - 48;
+      await this.draw();
+    }
+  }
+
+  private async resize() {
+    const { width: old, left } = this;
+    if (this.gone || !this.pages.length) return;
+    this.fit();
+    if (this.width === old && this.left === left) return;
+    const ratio = this.width / old;
+    for (const p of this.pages) {
+      p.clear();
+      p.el.style.width = `${this.width}px`;
+      p.el.style.marginLeft = `${this.left}px`;
+      p.el.style.height = `${p.el.offsetHeight * ratio}px`;
+    }
+    await this.restore();
+    this.report(false);
+  }
+
+  /** Draws the pages near the viewport and frees the rest. */
+  private async draw() {
+    const top = this.scroller.scrollTop;
+    const height = this.scroller.clientHeight;
+    const near = this.pages.filter((p) => {
+      const at = p.el.offsetTop;
+      const visible = at + p.el.offsetHeight > top - height && at < top + 2 * height;
+      if (!visible) p.clear();
+      return visible;
+    });
+    await Promise.all(near.map((p) => p.render(this.pdf!, this.width)));
+    this.paint();
+  }
+
+  private paint() {
+    paint(window, this.pages.flatMap((p) => (p.map ? [{ map: p.map, section: p.index }] : [])), this.highlights);
+  }
+
+  /** The page that fills most of the window. */
+  private main(): Page {
+    const top = this.scroller.scrollTop;
+    const bottom = top + this.scroller.clientHeight;
+    const shown = (p: Page) => Math.min(bottom, p.el.offsetTop + p.el.offsetHeight) - Math.max(top, p.el.offsetTop);
+    return this.pages.reduce((best, p) => (shown(p) > shown(best) ? p : best));
+  }
+
+  private report(moved: boolean) {
+    const page = moved ? this.pages[this.anchor.section] : this.main();
+    this.events.place(
+      {
+        section: page.index,
+        start: moved ? this.anchor.offset : 0,
+        end: this.book.sections[page.index]?.len ?? 0,
+        page: page.index + 1, pages: this.pages.length,
+        margin: this.margin === null ? null : this.host.getBoundingClientRect().left + this.margin,
+      },
+      moved,
+    );
+  }
+
+  private onScroll() {
+    void this.draw();
+    if (performance.now() < this.quietUntil) return;
+    clearTimeout(this.settle);
+    this.settle = setTimeout(() => {
+      if (this.gone) return;
+      const page = this.main();
+      this.anchor = { section: page.index, offset: this.topOffset(page) };
+      this.report(true);
+    }, 200);
+  }
+
+  /** First text offset on a page that is not scrolled out above the window. */
+  private topOffset(page: Page): number {
+    if (!page.map) return 0;
+    const top = this.scroller.getBoundingClientRect().top;
+    if (page.el.getBoundingClientRect().top >= top - 4) return 0;
+    const node = page.map.nodes.find((n) => n.parentElement!.getBoundingClientRect().top >= top && n.data.trim());
+    return node ? page.map.offset(node, 0) : 0;
+  }
+
+  next() { this.scroller.scrollBy({ top: this.scroller.clientHeight * 0.9, behavior: 'smooth' }); }
+  prev() { this.scroller.scrollBy({ top: -this.scroller.clientHeight * 0.9, behavior: 'smooth' }); }
+
+  setHighlights(all: Highlight[]) {
+    this.highlights = all;
+    this.paint();
+  }
+
+  setStyle(style: Shown) {
+    const zoomed = style.zoom !== this.style.zoom;
+    this.style = style;
+    if (zoomed) void this.ready.then(() => this.resize());
+  }
+
+  selectAtPointer() { return this.pointer.selectAtPointer(); }
+
+  clearSelection() {
+    document.getSelection()?.removeAllRanges();
+    this.pointer.report();
+  }
+
+  destroy() {
+    this.gone = true;
+    clearTimeout(this.settle);
+    this.resizer.disconnect();
+    for (const p of this.pages) p.clear();
+    this.host.replaceChildren();
+    this.pointer.destroy();
+    CSS.highlights.clear();
+    void this.pdf?.loadingTask.destroy();
+  }
+}
+
+/** Stores the text of a PDF if the core does not have it yet. */
+export async function ensureIndexed(book: Book, progress: (done: number) => void): Promise<void> {
+  if (!book.indexed) await api.indexPdf(book.id, await readPdf(book.id, progress));
+}

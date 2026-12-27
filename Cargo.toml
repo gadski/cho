@@ -1,0 +1,22 @@
+[workspace]
+members = ["crates/core", "crates/dev-bridge", "src-tauri"]
+resolver = "3" # picks dependency versions that support rust-version
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.93"
+
+[workspace.dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+cho-core = { path = "crates/core" }
+
+# Unoptimised SQLite, inflate and HTML parsing make debug builds feel slow.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+strip = true
