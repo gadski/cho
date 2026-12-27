@@ -20,6 +20,8 @@ export interface Place {
   section: number; start: number; end: number;
   /** One-based page within the section (EPUB) or the document (PDF). */
   page: number; pages: number;
+  /** Nothing comes before or after what is on screen. */
+  first: boolean; last: boolean;
   /** Where the free margin begins in window coordinates, or null if the window is too narrow. */
   margin: number | null;
   /** More text on screen: a printed page can hold the end of one chapter and the start of another. */
@@ -41,6 +43,8 @@ export interface BookView {
   goTo(pos: Pos, flash?: Span): Promise<void>;
   next(): void;
   prev(): void;
+  /** A swipe over something that lies on the page. */
+  wheel(event: WheelEvent): void;
   setHighlights(all: Highlight[]): void;
   setStyle(style: Shown): void;
   /** Selects the sentence under the pointer. Returns false if there is none. */

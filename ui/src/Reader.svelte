@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, setContext, untrack } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import { api, openUrl, type Book, type Highlight, type Hit, type OpenBook, type Pos } from './lib/api';
   import type { Span } from './lib/anchors';
   import { assist, type Follow, type Moment, type Page, type Part, type Quote, type Range, type Settings } from './lib/assist';
@@ -66,7 +67,7 @@
   /** The summary and quiz of a chapter. It stays loaded while the reader looks up a passage. */
   let end = $state<{ part: number; open: boolean } | null>(null);
   /** Chapters whose end was already shown, so turning back and forth does not repeat it. */
-  const ended = new Set<number>();
+  const ended = new SvelteSet<number>();
 
   /** The original pages of a PDF are on screen, not its text as a book. */
   let printed = $state(false);
@@ -348,14 +349,14 @@
   }
 
   /** True when the page is the last of a chapter whose summary is ready or under way. */
-  function endsChapter(): boolean {
+  const endsChapter = $derived.by(() => {
     const at = following;
     // In a scrolling PDF the next chapter often begins on the same page. The footer offers it there.
-    if (printed || !at || at.part === null || at.status === 'none' || !place || ended.has(at.part)) return false;
+    if (printed || !at || at.part === null || at.status === 'none' || !place || ended.has(at.part) || !parts[at.part]) return false;
     return chars({ section: place.section, offset: place.end }, parts[at.part].end) <= 2;
-  }
+  });
   function forward(): boolean {
-    if (!endsChapter()) return false;
+    if (!endsChapter) return false;
     showEnd(following!.part!);
     return true;
   }
@@ -521,6 +522,12 @@
 
 <svelte:window onkeydown={onKey} bind:innerHeight={height} bind:innerWidth={width} />
 
+<!-- Both arrows come from here, so that they stay a pair. At the ends of the book one is dimmed but keeps its place and focus. -->
+{#snippet turn(way: 'left' | 'right', name: string, off: boolean, go: () => void)}
+  <button class={['btn turn mute', way]} aria-label={name} aria-disabled={off} title="{name} {way === 'left' ? '←' : '→'}"
+    onclick={go} onwheel={(e) => view?.wheel(e)}><Icon name={way} size={22} /></button>
+{/snippet}
+
 <div class="all" style:--side="{side}px">
 <div class="reader">
   <div class="bar" data-tauri-drag-region>
@@ -540,9 +547,8 @@
   <div class="page">
     <div class="host" bind:this={host}></div>
     {#if status}<p class="status mute">{status}</p>{/if}
-    {#if !printed}
-      <button class="btn turn mute" aria-label="Previous page" onclick={() => view?.prev()}><Icon name="left" size={22} /></button>
-    {/if}
+    {@render turn('left', 'Previous page', !place || place.first, () => view?.prev())}
+    {@render turn('right', endsChapter ? 'Main points and quiz' : 'Next page', !place || (place.last && !endsChapter), () => view?.next())}
   </div>
 
   <footer class="mute">
@@ -551,7 +557,6 @@
     {#if checking}<span class="left">{checking}</span>{/if}
     <span class="space"></span>
     {#if end && !end.open}<button class="btn" onclick={() => (end!.open = true)}>{ended.has(end.part) ? 'Back to the main points and quiz' : 'Main points and quiz of the last chapter'}</button>{/if}
-    <button class="btn" onclick={() => view?.next()}>Next page<Icon name="right" /></button>
   </footer>
   <div class="progress" aria-hidden="true" style:width="{(progress?.share ?? 0) * 100}%"></div>
 </div>
@@ -685,7 +690,13 @@
   .host { position: absolute; inset: 0; }
   .host :global(iframe) { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
   .status { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
-  .turn { position: absolute; left: 14px; top: calc(50% - 30px); width: 44px; height: 60px; padding: 0; justify-content: center; }
+  /* Opaque, because a PDF that is zoomed in runs under the arrows. */
+  .turn { position: absolute; top: calc(50% - 30px); width: 44px; height: 60px; padding: 0; justify-content: center; background: var(--page); }
+  .turn:hover { background: color-mix(in srgb, var(--ink) 7%, var(--page)); }
+  .turn.left { left: 14px; }
+  .turn.right { right: 14px; }
+  .turn[aria-disabled='true'] { background: var(--page); }
+  .turn[aria-disabled='true'] :global(svg) { opacity: 0.3; }
   footer { height: 64px; padding: 0 20px 0 24px; display: flex; align-items: center; gap: 16px; flex: none; font-size: 13px; line-height: 18px; }
   .where { max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .left { white-space: nowrap; }
