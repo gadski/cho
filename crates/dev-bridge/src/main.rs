@@ -2,6 +2,7 @@
 //! development. It is never part of the app. `npm run dev` proxies to it.
 
 use anyhow::Result;
+use cho_ai::keys::Keychain;
 use cho_ai::Assistant;
 use cho_core::{api, Core};
 use serde_json::{json, Value};
@@ -16,7 +17,7 @@ fn main() -> Result<()> {
     for path in std::env::args().skip(1) {
         println!("Imported {}", core.import(&PathBuf::from(path))?.title);
     }
-    let assistant = Assistant::open(core.clone(), &dir)?;
+    let assistant = Assistant::open(core.clone(), &dir, Box::new(Keychain("cho development".into())))?;
     let server = Server::http("127.0.0.1:4711").map_err(anyhow::Error::from_boxed)?;
     println!("cho dev bridge on http://127.0.0.1:4711, library in {}", dir.display());
     for request in server.incoming_requests() {

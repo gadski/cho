@@ -14,11 +14,15 @@ export interface Message {
   /** Where an answer from unread text comes from. */
   spoiler: string | null;
 }
-export interface Settings { model: string; translateTo: string; explainIn: string; charm: boolean; prepare: boolean }
+/** How cho reaches Claude: through Claude Code, or with an API key. */
+export type Provider = 'claude_code' | 'api';
+export interface Settings { provider: Provider; model: string; translateTo: string; explainIn: string; charm: boolean; prepare: boolean }
 interface Window5h { utilization: number; resetsAt: number }
 export interface Status {
   error: Problem | null; settings: Settings;
-  limits: { five_hour?: Window5h; seven_day?: Window5h } | null;
+  limits?: { five_hour?: Window5h; seven_day?: Window5h } | null;
+  /** The last characters of the API key. The key itself never comes back. */
+  keyEnd?: string | null;
 }
 /** A comment of the charm, and the sentence it is about. */
 export interface Moment extends Quote { index: number; comment: string }
@@ -35,7 +39,7 @@ export interface Chapter {
 }
 
 export type Problem =
-  | { kind: 'not_installed' | 'signed_out' | 'offline' }
+  | { kind: 'not_installed' | 'signed_out' | 'no_key' | 'bad_key' | 'billing' | 'busy' | 'offline' }
   | { kind: 'old_version'; found: string }
   | { kind: 'limit'; resetsAt: number | null }
   | { kind: 'ended' | 'other'; message: string };
@@ -82,6 +86,8 @@ type At = { book: string; part: number };
 export const assist = {
   status: (fresh = false) => call<Status>('status', { fresh }),
   settings: (change: Partial<Settings>) => call<Settings>('settings', { change }),
+  setKey: (key: string) => call<null>('key.set', { key }),
+  deleteKey: () => call<null>('key.delete'),
   open: (book: string) => call<null>('open', { book }),
   forget: (book: string) => call<null>('forget', { book }),
   stop: (id: string) => call<null>('stop', { id }),
@@ -116,9 +122,13 @@ export const assist = {
 export function explainProblem(e: unknown): string {
   const p = (e && typeof e === 'object' && 'kind' in e ? e : { kind: 'other', message: String(e) }) as Problem;
   switch (p.kind) {
-    case 'not_installed': return 'cho answers through Claude Code, and it is not installed on this Mac.';
+    case 'not_installed': return 'cho is not connected to Claude yet. Install Claude Code on this Mac, or use an API key.';
     case 'old_version': return `Claude Code ${p.found} is too old for cho. Open Terminal and run “claude update”.`;
-    case 'signed_out': return 'Claude Code is signed out. Open Terminal, run “claude” and sign in.';
+    case 'signed_out': return 'Claude Code is signed out. Open Terminal, run “claude” and sign in, or use an API key.';
+    case 'no_key': return 'cho is not connected to Claude yet. Add an API key, or use Claude Code.';
+    case 'bad_key': return 'Claude does not accept this API key. Check that all of it was copied and that it was not deleted.';
+    case 'billing': return 'The account of your API key has no credit left, or has reached its spending limit. You can change both in the Claude Console.';
+    case 'busy': return 'Claude is busy, or your API key has sent too much at once. Try again in a minute.';
     case 'offline': return 'cho cannot reach Claude. Check the internet connection.';
     case 'limit': {
       const at = p.resetsAt ? new Date(p.resetsAt * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : '';
@@ -128,4 +138,10 @@ export function explainProblem(e: unknown): string {
   }
 }
 export const SETUP_URL = 'https://code.claude.com/docs/en/setup';
-export const needsSetup = (e: unknown) => (e as Problem | null)?.kind === 'not_installed';
+export const KEYS_URL = 'https://platform.claude.com/keys/api-keys';
+export const CONSOLE_URL = 'https://platform.claude.com';
+const kind = (e: unknown) => (e as Problem | null)?.kind;
+export const needsSetup = (e: unknown) => kind(e) === 'not_installed';
+export const needsCredit = (e: unknown) => kind(e) === 'billing';
+/** Whether another way to connect would help. */
+export const needsConnection = (e: unknown) => ['not_installed', 'signed_out', 'no_key', 'bad_key'].includes(kind(e) ?? '');

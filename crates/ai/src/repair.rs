@@ -4,9 +4,10 @@
 //! back, and an answer that does not use every word exactly once is not taken. So a repair can
 //! be wrong about what is a table, but it cannot change what the author wrote.
 
-use crate::claude::{Result, Stop};
+use crate::claude::Stop;
 use crate::prompts::{self, esc};
-use crate::{AiError, Assistant};
+use crate::provider::{AiError, Result};
+use crate::Assistant;
 use cho_core::layout::{Block, BlockKind, Run};
 use cho_core::text::slice16;
 use serde::{Deserialize, Serialize};

@@ -3,8 +3,9 @@
 //! The conversation only ever receives text the reader has seen. An answer from further ahead is
 //! made in a copy of the conversation, so the original never learns it.
 
-use crate::claude::{lock, AiError, Done, Result, Spec, Stop, Talk};
+use crate::claude::Stop;
 use crate::prompts::{self, esc};
+use crate::provider::{lock, AiError, Done, Keep, Provider, Result, Spec, Talk};
 use crate::reading::{self, Page, Range};
 use crate::store::{Chat, Message, Quote};
 use crate::{Assistant, Out};
@@ -18,6 +19,8 @@ use serde_json::{json, Value};
 const MOST_TOKENS: u64 = 200_000;
 /// Characters of book text a conversation starts with. Older chapters beyond it are summarised.
 const MOST_TEXT: usize = 330_000;
+/// The same with an API key, where the reader pays for each start of a conversation.
+const MOST_TEXT_PAID: usize = 150_000;
 const PASSAGES: usize = 14_000;
 
 #[derive(Deserialize)]
@@ -116,7 +119,7 @@ impl Assistant {
         };
         let slot = self.slot(&format!("chat:{book}"));
         let mut talk = lock(&slot);
-        let mut chat = self.store.chat(book)?;
+        let mut chat = self.current_chat(book)?;
         let seen = reading::seen(&self.core, book, ask.page)?;
 
         let mut again = false;
@@ -190,7 +193,7 @@ impl Assistant {
         Ok(self.store.save_chat(book, &chat)?)
     }
 
-    /// Ends the Claude Code conversation and deletes its copy of the book text. Our own copy of
+    /// Ends the conversation with Claude and deletes its copy of the book text. Our own copy of
     /// the messages stays, and the next question starts a new conversation from it.
     pub(crate) fn end_chat_session(&self, book: &str) -> Result<()> {
         let slot = self.slot(&format!("chat:{book}"));
@@ -200,9 +203,23 @@ impl Assistant {
         Ok(self.store.save_chat(book, &chat)?)
     }
 
+    /// The chat, without a conversation that cannot go on, such as one with the other provider.
+    fn current_chat(&self, book: &str) -> Result<Chat> {
+        let mut chat = self.store.chat(book)?;
+        let lost = match &chat.session {
+            Some(id) => !self.can_resume(id)?,
+            None => false,
+        };
+        if lost {
+            self.drop_session(&mut chat);
+            self.store.save_chat(book, &chat)?;
+        }
+        Ok(chat)
+    }
+
     fn drop_session(&self, chat: &mut Chat) {
         if let Some(old) = chat.session.take() {
-            self.claude.forget(&old);
+            self.forget_session(&old);
         }
         chat.sent.clear();
         chat.highlights.clear();
@@ -210,7 +227,8 @@ impl Assistant {
 
     fn open_chat(&self, resume: Option<&str>, copy: bool) -> Result<Talk> {
         let model = self.settings()?.model;
-        self.claude.open(&Spec { model: &model, effort: "low", system: prompts::CHAT, schema: None, resume, fork: copy, persist: !copy })
+        let keep = if copy { Keep::Open } else { Keep::Resumable };
+        self.connect(&Spec { model: &model, effort: "low", system: prompts::CHAT, schema: None, resume, fork: copy, keep })
     }
 
     fn remember(&self, book: &str, chat: &mut Chat, seen: &[Range], done: &Done) -> Result<()> {
@@ -278,7 +296,11 @@ impl Assistant {
         let parts = self.parts(book)?;
 
         // The newest chapters fit first. Older ones that do not are left as their main points.
-        let mut room = MOST_TEXT;
+        let most = match self.settings()?.provider {
+            Provider::ClaudeCode => MOST_TEXT,
+            Provider::Api => MOST_TEXT_PAID,
+        };
+        let mut room = most;
         let cut = seen.iter().rposition(|r| {
             let size = r.2 - r.1;
             let over = size > room;
@@ -288,10 +310,10 @@ impl Assistant {
         let (old, new) = seen.split_at(cut.map_or(0, |i| i + 1));
         // A single file can hold the whole book, so its end is kept rather than nothing.
         let (old, new) = match (new, old.last()) {
-            ([], Some(&(section, start, end))) if end - start > MOST_TEXT => {
+            ([], Some(&(section, start, end))) if end - start > most => {
                 let mut head = old[..old.len() - 1].to_vec();
-                head.push((section, start, end - MOST_TEXT));
-                (head, vec![(section, end - MOST_TEXT, end)])
+                head.push((section, start, end - most));
+                (head, vec![(section, end - most, end)])
             }
             _ => (old.to_vec(), new.to_vec()),
         };
@@ -346,7 +368,7 @@ impl Assistant {
         }
         m.push_str(&format!("\nAnswer this question, using the passages. If they do not answer it, say that you did not find it in the rest of the book. {}", esc(question)));
 
-        let chat = self.store.chat(book)?;
+        let chat = self.current_chat(book)?;
         if chat.session.is_none() {
             m = format!("<book>{}</book>\n{m}", esc(&self.core.book(book)?.title));
         }
@@ -354,7 +376,7 @@ impl Assistant {
         if chat.session.is_none() {
             // Without a conversation to copy, this was a new one. It holds a spoiler.
             if let Some(id) = &done.session {
-                self.claude.forget(id);
+                self.forget_session(id);
             }
         }
         let label = best.map_or("From further ahead".to_string(), |title| format!("From “{title}”, ahead of you"));

@@ -3,17 +3,23 @@
 //! Everything goes through [`Assistant::call`], which hands over text while it arrives and
 //! returns the finished result. `docs/ARCHITECTURE.md` lists the methods.
 
+mod api;
 mod chapters;
 mod chat;
-pub mod claude;
+mod claude;
+pub mod keys;
 mod prompts;
+mod provider;
 mod reading;
 mod repair;
 mod store;
 
-pub use claude::AiError;
+pub use provider::{AiError, Provider};
 
-use claude::{lock, Claude, Done, Result, Spec, Stop, Talk};
+use api::Api;
+use claude::{Claude, Stop};
+use keys::Keys;
+use provider::{lock, Done, Keep, Result, Spec, Talk};
 use cho_core::store::Part;
 use cho_core::{Core, Pos};
 use prompts::esc;
@@ -43,6 +49,7 @@ const LONGEST_PASSAGE: usize = 8000;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
+    pub provider: Provider,
     pub model: String,
     pub translate_to: String,
     pub explain_in: String,
@@ -55,6 +62,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
+            provider: Provider::default(),
             model: "claude-opus-5-6".into(),
             translate_to: "Russian".into(),
             explain_in: "the language of the book".into(),
@@ -68,6 +76,7 @@ pub struct Assistant {
     core: Arc<Core>,
     store: Store,
     claude: Arc<Claude>,
+    api: Arc<Api>,
     /// Running conversations: `passage`, `chat:<book>` and `debate:<chapter hash>`.
     talks: Mutex<HashMap<String, Slot>>,
     /// Requests that can be stopped, by the id the web view gave them.
@@ -82,12 +91,15 @@ fn arg<T: DeserializeOwned>(params: &Value, name: &str) -> Result<T> {
 }
 
 impl Assistant {
-    /// `dir` is the library's folder.
-    pub fn open(core: Arc<Core>, dir: &Path) -> anyhow::Result<Arc<Self>> {
+    /// `dir` is the library's folder. `CHO_API_URL` points at a stand-in for the API on this
+    /// computer. Any other address is ignored, because the key would go there.
+    pub fn open(core: Arc<Core>, dir: &Path, keys: Box<dyn Keys>) -> anyhow::Result<Arc<Self>> {
+        let url = std::env::var("CHO_API_URL").ok().filter(|u| u.starts_with("http://127.0.0.1:") && !u.contains('@'));
         let this = Arc::new(Assistant {
             core,
             store: Store::open(dir)?,
             claude: Arc::new(Claude::new(dir.join("claude"))),
+            api: Arc::new(Api::new(url.unwrap_or_else(|| api::URL.into()), keys)),
             talks: Mutex::default(),
             jobs: Mutex::default(),
             parts: Mutex::default(),
@@ -131,10 +143,28 @@ impl Assistant {
         let book = || arg::<String>(p, "book");
         Ok(match method {
             "status" => {
-                let error = self.claude.check(arg::<Option<bool>>(p, "fresh")?.unwrap_or(false)).err();
-                json!({ "error": error, "settings": self.settings()?, "limits": self.claude.limits() })
+                let settings = self.settings()?;
+                let fresh = arg::<Option<bool>>(p, "fresh")?.unwrap_or(false);
+                match settings.provider {
+                    Provider::ClaudeCode => json!({ "error": self.claude.check(fresh).err(), "settings": settings, "limits": self.claude.limits() }),
+                    Provider::Api => {
+                        let error = if fresh { self.api.check(&settings.model).err() } else { self.api.ready().err() };
+                        json!({ "error": error, "settings": settings, "keyEnd": self.api.key_end() })
+                    }
+                }
             }
             "settings" => json!(self.change_settings(&p["change"])?),
+            // The key only ever goes in. The interface never gets it back.
+            "key.set" => {
+                self.api.set_key(&arg::<String>(p, "key")?, &self.settings()?.model)?;
+                self.reconnect();
+                Value::Null
+            }
+            "key.delete" => {
+                self.api.delete_key()?;
+                self.reconnect();
+                Value::Null
+            }
             "stop" => {
                 if let Some(stop) = lock(&self.jobs).get(&arg::<String>(p, "id")?).cloned() {
                     stop.press();
@@ -204,11 +234,16 @@ impl Assistant {
         }
         let new: Settings = serde_json::from_value(all).map_err(|e| AiError::other(e.to_string()))?;
         self.core.set_setting(SETTINGS, &json!(new))?;
-        if new.model != old.model {
-            // Running requests keep their process and finish.
-            lock(&self.talks).clear();
+        if (new.provider, &new.model) != (old.provider, &old.model) {
+            self.reconnect();
         }
         Ok(new)
+    }
+
+    /// Starts new conversations from here on, and tries again what failed. Running requests finish.
+    fn reconnect(&self) {
+        lock(&self.talks).clear();
+        lock(&self.failed).clear();
     }
 
     // ---- Processes ---------------------------------------------------------------------
@@ -219,7 +254,7 @@ impl Assistant {
 
     fn close_idle(&self) {
         lock(&self.talks).retain(|_, slot| match slot.try_lock() {
-            Ok(talk) => talk.as_ref().is_some_and(|t| t.used.elapsed() < IDLE),
+            Ok(talk) => talk.as_ref().is_some_and(|t| t.idle() < IDLE),
             Err(_) => true, // In the middle of an answer.
         });
     }
@@ -233,20 +268,42 @@ impl Assistant {
         }
     }
 
+    fn connect(&self, spec: &Spec) -> Result<Talk> {
+        Ok(match self.settings()?.provider {
+            Provider::ClaudeCode => Talk::Code(self.claude.open(spec)?),
+            Provider::Api => Talk::Api(self.api.open(spec)?),
+        })
+    }
+
+    /// Whether a conversation can go on where it was. Claude Code keeps its own on disk.
+    fn can_resume(&self, session: &str) -> Result<bool> {
+        Ok(match self.settings()?.provider {
+            Provider::ClaudeCode => !Api::owns(session),
+            Provider::Api => self.api.knows(session),
+        })
+    }
+
+    fn forget_session(&self, session: &str) {
+        match Api::owns(session) {
+            true => self.api.forget(session),
+            false => self.claude.forget(session),
+        }
+    }
+
     fn open_passage(&self) -> Result<Talk> {
         let model = self.settings()?.model;
-        self.claude.open(&Spec {
+        self.connect(&Spec {
             model: &model, effort: "low", system: prompts::PASSAGE,
-            schema: None, resume: None, fork: false, persist: false,
+            schema: None, resume: None, fork: false, keep: Keep::Nothing,
         })
     }
 
     /// One question with a JSON answer, in a process of its own.
     fn once(&self, system: &str, schema: &Value, effort: &str, text: &str, stop: &Stop) -> Result<(Value, String)> {
         let model = self.settings()?.model;
-        let spec = Spec { model: &model, effort, system, schema: Some(schema), resume: None, fork: false, persist: false };
-        let done: Done = match self.claude.open(&spec)?.turn(text, stop, &mut |_| {}) {
-            Err(AiError::Ended { .. }) => self.claude.open(&spec)?.turn(text, stop, &mut |_| {}),
+        let spec = Spec { model: &model, effort, system, schema: Some(schema), resume: None, fork: false, keep: Keep::Nothing };
+        let done: Done = match self.connect(&spec)?.turn(text, stop, &mut |_| {}) {
+            Err(AiError::Ended { .. }) => self.connect(&spec)?.turn(text, stop, &mut |_| {}),
             other => other,
         }?;
         Ok((done.json.ok_or_else(|| AiError::other("The answer had no usable content"))?, model))
@@ -303,7 +360,7 @@ impl Assistant {
         let mut talk = lock(&slot);
         let mut again = false;
         let done = loop {
-            if talk.as_mut().is_some_and(|t| !t.alive() || t.turns >= PASSAGE_TURNS) {
+            if talk.as_mut().is_some_and(|t| !t.alive() || t.burden() >= PASSAGE_TURNS) {
                 *talk = None;
             }
             let open = match talk.as_mut() {

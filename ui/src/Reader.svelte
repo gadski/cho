@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
+  import { onMount, setContext, untrack } from 'svelte';
   import { api, openUrl, type Book, type Highlight, type Hit, type OpenBook, type Pos } from './lib/api';
   import type { Span } from './lib/anchors';
   import { assist, type Follow, type Moment, type Page, type Part, type Quote, type Range, type Settings } from './lib/assist';
@@ -54,6 +54,12 @@
   let cardTall = $state(0);
   let cardThinking = $state(false);
   let chat = $state(false);
+  /** The chat panel shows the settings. */
+  let options = $state(false);
+  setContext('connect', () => {
+    card = null;
+    chat = options = true;
+  });
   let quote = $state.raw<Quote | null>(null);
   let following = $state.raw<Follow | null>(null);
   let moment = $state.raw<{ part: number; moment: Moment; box: Box } | null>(null);
@@ -292,6 +298,7 @@
 
   function toggleChat() {
     chat = !chat;
+    options = false;
     card = null;
     moment = null;
   }
@@ -653,7 +660,7 @@
 {/if}
 
 {#if chat && settings && place}
-  <Chat {talk} page={{ section: place.section, start: place.start, end: place.end }} {settings} bind:quote change={(c) => void changeSettings(c).catch(failed)}
+  <Chat {talk} page={{ section: place.section, start: place.start, end: place.end }} {settings} bind:quote bind:options change={(c) => changeSettings(c).catch(failed)}
     close={toggleChat} show={(q) => jump({ section: q.section, offset: q.start }, q)}
     markRead={async () => { if (place) await api.markRead(id, { section: place.section, offset: place.end }); }} />
 {/if}

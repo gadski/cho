@@ -9,18 +9,18 @@
   import Panda from './Panda.svelte';
   import Problem from './Problem.svelte';
 
-  let { talk, page, settings, quote = $bindable(), change, close, show, markRead }: {
+  let { talk, page, settings, quote = $bindable(), options = $bindable(), change, close, show, markRead }: {
     talk: Conversation; page: Page; settings: Settings;
     /** The passage that the next question is about. */
     quote: Quote | null;
-    change: (c: Partial<Settings>) => void; close: () => void;
+    options: boolean;
+    change: (c: Partial<Settings>) => Promise<unknown>; close: () => void;
     show: (q: Quote) => void; markRead: () => Promise<unknown>;
   } = $props();
 
   let text = $state('');
   let error = $state.raw<unknown>(null);
   let retry = $state.raw<(() => void) | undefined>();
-  let options = $state(false);
   let list = $state<HTMLElement>();
 
   // The line on what cho knows changes with the page.

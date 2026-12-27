@@ -104,6 +104,9 @@ as `POST /api/assist/<method>`. The interface side starts in `ui/src/lib/assist.
 | File | What it does |
 | --- | --- |
 | `claude.rs` | Finds, checks and runs Claude Code (`claude -p`, no tools, a cleared environment). All errors have a `kind`. |
+| `provider.rs` | What both ways to Claude share: the errors, a request (`Spec`), a running conversation (`Talk`). |
+| `api.rs` | The Claude API with the reader's own key, over plain HTTP. Conversations are kept in memory. |
+| `keys.rs` | The API key, in the macOS Keychain. |
 | `prompts.rs` | Every prompt and answer schema. Raise `PREP_VERSION` when prepared chapters should be made again. |
 | `reading.rs` | What the reader has seen, and search in the rest. |
 | `chat.rs` | The conversation about a book, and answers from further ahead. |
@@ -121,8 +124,13 @@ Rules that are easy to break:
 - A book without contents gets questions but no main points or quiz, because its parts are cut at arbitrary places.
 - A PDF scrolls, so its chapter end does not take over the page. The footer offers it once the next chapter begins.
 - The charm speaks at most twice a chapter, once if its comments go unopened (`chapters.rs`, `ui/src/lib/charm.ts`).
+- The API key goes in through `key.set` and never comes back out. Only its last four characters do. Never log it.
+- The API refuses a conversation whose past was changed, so `api::Talk` only adds to it.
+- Changing the provider or the model starts new conversations. The chat's messages are ours, so it goes on.
 
-`cargo test -p cho-ai` runs it against a stand-in for Claude Code, `crates/ai/tests/claude.py`.
+`cargo test -p cho-ai` runs it against stand-ins for Claude Code (`crates/ai/tests/claude.py`) and for the API
+(`crates/ai/tests/api.rs`). `CHO_API_URL=http://127.0.0.1:<port>` points the app at a stand-in; other
+addresses are ignored.
 The app is not sandboxed, because running Claude Code needs that.
 
 ## Security

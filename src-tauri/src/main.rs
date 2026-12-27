@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use cho_ai::keys::Keychain;
 use cho_ai::{AiError, Assistant};
 use cho_core::{api, Core};
 use serde_json::Value;
@@ -75,7 +76,9 @@ fn main() {
                 None => app.path().app_data_dir()?,
             };
             let core = Arc::new(Core::open(&dir, "book://localhost")?);
-            app.manage(Assistant::open(core.clone(), &dir)?);
+            // A library that was moved for a test does not share the reader's key.
+            let service = if std::env::var_os("CHO_DATA").is_some() { "cho test" } else { "cho" };
+            app.manage(Assistant::open(core.clone(), &dir, Box::new(Keychain(service.into())))?);
             app.manage(core);
             Ok(())
         })
