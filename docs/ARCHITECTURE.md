@@ -6,6 +6,7 @@ interface in the system web view. The two speak through one function.
 | Folder | What it does |
 | --- | --- |
 | `crates/core` | Import, text extraction, search, position, what was read, highlights. SQLite. No interface code. |
+| `crates/ai` | The assistant: explains, translates, talks about the book, prepares chapters. Runs Claude Code. |
 | `src-tauri` | The Mac app: windows, dialogs, files opened from Finder, the `book://` scheme. |
 | `crates/dev-bridge` | Serves the core over `127.0.0.1` so the interface also runs in a plain browser. Development only. |
 | `ui` | Svelte and TypeScript. `ui/src/lib/design.ts` holds every colour, size, margin and font. |
@@ -16,8 +17,8 @@ Run from the repository root, after `npm --prefix ui install`.
 
 ```bash
 ui/node_modules/.bin/tauri dev          # run the app while working on it
-ui/node_modules/.bin/tauri build        # target/release/bundle/macos/cho.app
-cargo test -p cho-core
+ui/node_modules/.bin/tauri build        # target/release/bundle/macos/cho.app; set CARGO_TARGET_DIR while cho runs from there
+cargo test -p cho-core -p cho-ai
 npm --prefix ui run check && npm --prefix ui test
 ```
 
@@ -65,16 +66,32 @@ To avoid spoilers, ask for text only up to `position`, and search with `scope: "
 Offsets belong to the text of `Core::text`. The image notes in `book.text` are extra, so turn a quote
 from an answer back into a place with `book.quote`, not by counting.
 
-## Adding the assistant
+## The assistant
 
-Nothing of it is here yet. The places it plugs into:
+`crates/ai` holds everything the AI does. `Assistant::call(method, params, out)` is its one entry, and
+`out` gets events while an answer is written. The app exposes it as the `assist` command, the dev bridge
+as `POST /api/assist/<method>`. The interface side starts in `ui/src/lib/assist.ts`.
 
-- Rust: a new crate beside `crates/core` that takes a `&Core`, and new commands in `src-tauri/src/main.rs`.
-- The selection menu in `ui/src/Reader.svelte` (`{#if selected}`), where Explain, Translate and Ask go.
-  `selected` has the section, the offsets, the text and its box on screen.
-- The free margin right of the text: `place.margin` is its left edge, or null when the window is too narrow.
-- `chapter` and `progress` in `Reader.svelte` tell when a chapter ends.
+| File | What it does |
+| --- | --- |
+| `claude.rs` | Finds, checks and runs Claude Code (`claude -p`, no tools, a cleared environment). All errors have a `kind`. |
+| `prompts.rs` | Every prompt and answer schema. Raise `PREP_VERSION` when prepared chapters should be made again. |
+| `reading.rs` | What the reader has seen, and search in the rest. |
+| `chat.rs` | The conversation about a book, and answers from further ahead. |
+| `chapters.rs` | Main points, quiz and the charm's comments, prepared once 10% of a chapter is read. |
+| `store.rs` | `assistant.db`, beside `cho.db`. |
 
+Rules that are easy to break:
+
+- **No spoilers.** The chat is never sent unread text, so it cannot leak it. "Tell me anyway" answers in a
+  copy of the conversation that is thrown away, and its answer never goes back into the chat.
+- Put all text from books and readers through `esc()`, and start every message with a tag. Claude Code
+  turns `@path` into the file's contents and a leading `/` into a command, even with tools switched off.
+- Prepared chapters cover text the reader has not reached. Only what is on or before the page may be shown.
+- PDFs get questions but no main points or quiz, because they have page ranges instead of chapters.
+- The charm speaks at most twice a chapter, once if its comments go unopened (`chapters.rs`, `ui/src/lib/charm.ts`).
+
+`cargo test -p cho-ai` runs it against a stand-in for Claude Code, `crates/ai/tests/claude.py`.
 The app is not sandboxed, because running Claude Code needs that.
 
 ## Security
