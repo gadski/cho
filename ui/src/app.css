@@ -38,6 +38,9 @@ textarea.note {
 ::placeholder { color: var(--mute); opacity: 1; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 
+/* A passage with a comment and no highlight. */
+.commented { text-decoration: underline dotted 2px var(--mute); text-underline-offset: 4px; }
+
 /* PDF pages are built outside Svelte. */
 .pdf { position: absolute; inset: 0; overflow: auto; outline: none; }
 .pdf-page { position: relative; isolation: isolate; margin: 16px 0; background: var(--page); box-shadow: 0 0 0 1px var(--line), 0 2px 10px rgb(15 20 40 / 0.1); }
@@ -60,6 +63,7 @@ textarea.note {
 /* The text layer lies over the drawn page. Its colours blend so that the letters stay readable. */
 .textLayer ::selection { background: #dadffb; }
 .textLayer ::highlight(cho-mark) { background-color: #ffe98a; }
+.textLayer ::highlight(cho-comment) { text-decoration: underline dotted 2px var(--mute); }
 .textLayer ::highlight(cho-ask) { background-color: #dadffb; }
 .textLayer ::highlight(cho-flash) { background-color: #b4bdf6; }
 [data-theme='dark'] .textLayer { mix-blend-mode: lighten; }

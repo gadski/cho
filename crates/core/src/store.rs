@@ -107,6 +107,9 @@ pub enum Scope {
     Unread,
 }
 
+/// The colour of a highlight that is only a comment.
+pub const BARE: &str = "none";
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Highlight {
@@ -118,6 +121,7 @@ pub struct Highlight {
     pub end: usize,
     pub text: String,
     pub chapter: Option<String>,
+    /// [`BARE`] for a comment that leaves the passage without colour.
     pub color: String,
     pub note: String,
     pub created_at: i64,
@@ -1239,7 +1243,8 @@ impl Core {
             )
             .optional()?;
         if let Some(hid) = existing {
-            return self.update_highlight(&hid, Some(color), (!note.is_empty()).then_some(note));
+            // A comment on a highlighted passage does not take its colour away.
+            return self.update_highlight(&hid, (color != BARE).then_some(color), (!note.is_empty()).then_some(note));
         }
         let quote = Quote::capture(&text, start, end);
         let hid = uuid::Uuid::new_v4().to_string();

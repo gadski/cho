@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import type { Highlight } from './lib/api';
+  import { BARE, type Highlight } from './lib/api';
   import { assist, type Chapter, type Edit, type Point, type Question, type Range, type Verdict } from './lib/assist';
   import { takeFocus } from './lib/focus';
   import Ask from './Ask.svelte';
@@ -217,7 +217,7 @@
           {/if}
           {#if marked.length}
             <h2 class="yours">You marked in this chapter</h2>
-            {#each marked as h (h.id)}<p class="mark"><span class="marked">{h.text}</span></p>{/each}
+            {#each marked as h (h.id)}<p class="mark"><span class={h.color === BARE ? 'commented' : 'marked'}>{h.text}</span></p>{/each}
           {/if}
         {:else if question}
           <span class="mute">Question {quiz.step + 1} of {count}</span>

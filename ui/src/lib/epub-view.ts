@@ -206,6 +206,7 @@ ${this.style.theme === 'dark' ? '#cho-flow img.ink { filter: invert(.86) hue-rot
 #cho-flow a[href] { color: var(--blue) !important; cursor: pointer; }
 ::selection { background: var(--tint); }
 ::highlight(cho-mark) { background-color: var(--mark); color: var(--mark-ink); }
+::highlight(cho-comment) { text-decoration: underline dotted 2px var(--mute); }
 ::highlight(cho-ask) { background-color: var(--tint); }
 ::highlight(cho-flash) { background-color: var(--blue); color: var(--on-blue); }`;
   }

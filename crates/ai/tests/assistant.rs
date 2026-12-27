@@ -94,6 +94,13 @@ fn talks_to_claude_code() {
     assert!(sent[0].to_string().contains("Alpha beta gamma") && !sent[1].to_string().contains("Alpha beta gamma"), "text is sent once");
     assert!(sent.iter().all(|m| !m.to_string().contains("butler")));
 
+    // A comment goes with its passage and the request for an opinion, and is kept as the reader wrote it.
+    let opinion = json!({ "page": PAGE, "text": "Beta <matters> most", "quote": { "section": 0, "start": 0, "end": 17 }, "comment": true, "ahead": false });
+    let (said, _) = desk.call("chat.ask", opinion).unwrap();
+    assert_eq!((said[0]["text"].as_str(), said[0]["quote"]["text"].as_str()), (Some("Beta <matters> most"), Some("Alpha beta gamma.")));
+    let sent = desk.heard("message").last().unwrap().as_str().unwrap().to_string();
+    assert!(sent.contains("<selection>\nAlpha beta gamma.") && sent.contains("<task>") && sent.ends_with("Beta &lt;matters> most"), "{sent}");
+
     // Asked to tell anyway, a copy of the conversation gets the unread passage.
     let runs = desk.heard("args").len();
     let (told, _) = desk.call("chat.tell", json!({ "page": PAGE, "message": new[1]["id"] })).unwrap();

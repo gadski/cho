@@ -10,7 +10,11 @@ interface Pending {
   job: string;
 }
 
-export interface Question { text: string; quote?: Quote | null; about?: string }
+export interface Question {
+  text: string; quote?: Quote | null; about?: string;
+  /** The text is the reader's comment on the quote, and cho says what it thinks of it. */
+  comment?: boolean;
+}
 
 export class Conversation {
   messages = $state.raw<Message[]>([]);
@@ -35,10 +39,10 @@ export class Conversation {
   }
 
   /** Returns the new messages. Throws when there is no answer, and then nothing was added. */
-  ask(owner: string, page: Page, { text, quote = null, about }: Question): Promise<Message[]> {
+  ask(owner: string, page: Page, { text, quote = null, about, comment }: Question): Promise<Message[]> {
     return this.run(owner, text, quote, (job, on) => {
       const at = quote ? { section: quote.section, start: quote.start, end: quote.end } : undefined;
-      return assist.ask({ book: this.book, page, text, quote: at, about, ahead: this.ahead, job }, on);
+      return assist.ask({ book: this.book, page, text, quote: at, about, comment, ahead: this.ahead, job }, on);
     });
   }
 
