@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api, onIncomingBooks, pickBooks, type Book, type Highlight, type Pos } from './lib/api';
+  import { api, onIncomingBooks, pickBooks, type Book, type Pos } from './lib/api';
   import type { Span } from './lib/anchors';
+  import type { Spot } from './lib/view';
   import { applyTheme } from './lib/design';
   import { DEFAULT_STYLE, type Shown, type Style } from './lib/view';
   import { toast } from './lib/toast.svelte';
@@ -10,14 +11,17 @@
   import Library from './Library.svelte';
   import Highlights from './Highlights.svelte';
   import Reader from './Reader.svelte';
+  import Vocabulary from './Vocabulary.svelte';
 
   type Screen =
     | { name: 'library' }
     /** `reading` is the book to go back to, when the list was opened from its page. */
-    | { name: 'highlights'; reading?: Book }
+    | { name: 'highlights' | 'vocabulary'; reading?: Book }
     | { name: 'reader'; book: string; at?: { pos: Pos; mark: Span } };
 
   let screen = $state.raw<Screen>({ name: 'library' });
+  /** Stays the same while the reader looks from one list to the other. */
+  const reading = $derived('reading' in screen ? screen.reading : undefined);
   let books = $state.raw<Book[]>([]);
   let style = $state.raw<Style>(DEFAULT_STYLE);
   let ready = $state(false);
@@ -71,7 +75,8 @@
     else if (added.length) await show({ name: 'library' });
   }
 
-  function openHighlight(h: Highlight) {
+  /** Shows a highlight or a word where it is in its book. */
+  function openPlace(h: Spot & { book: string }) {
     void show({
       name: 'reader',
       book: h.book,
@@ -103,17 +108,19 @@
   {#key screen}
     <Reader id={screen.book} at={screen.at} style={shown} chosen={style} {setStyle}
       library={() => show({ name: 'library' })}
-      allHighlights={(reading) => show({ name: 'highlights', reading })} />
+      allHighlights={(reading) => show({ name: 'highlights', reading })}
+      vocabulary={(reading) => show({ name: 'vocabulary', reading })} />
   {/key}
 {:else}
   <div class="screen">
     <div class="bar" data-tauri-drag-region>
-      {#if screen.name === 'highlights' && screen.reading}
-        {const reading = $derived(screen.reading)}
-        <button class="btn" onclick={() => show({ name: 'reader', book: reading.id })}><Icon name="left" />Back to the page</button>
+      {#if screen.name !== 'library' && screen.reading}
+        {const id = $derived(screen.reading.id)}
+        <button class="btn" onclick={() => show({ name: 'reader', book: id })}><Icon name="left" />Back to the page</button>
       {/if}
       <button class={['btn', screen.name === 'library' && 'on']} onclick={() => show({ name: 'library' })}>Library</button>
-      <button class={['btn', screen.name === 'highlights' && 'on']} onclick={() => show({ name: 'highlights' })}>Highlights</button>
+      <button class={['btn', screen.name === 'highlights' && 'on']} onclick={() => show({ name: 'highlights', reading })}>Highlights</button>
+      <button class={['btn', screen.name === 'vocabulary' && 'on']} onclick={() => show({ name: 'vocabulary', reading })}>Vocabulary</button>
       <span class="space" data-tauri-drag-region></span>
       {#if updates.next}
         {#if updates.step === 'loading'}
@@ -130,9 +137,11 @@
     </div>
     {#if updates.next && updates.problem}<p class="problem mute" role="status">{updates.problem}</p>{/if}
     {#if screen.name === 'library'}
-      <Library {books} {refresh} open={(book) => show({ name: 'reader', book })} {openHighlight} />
+      <Library {books} {refresh} open={(book) => show({ name: 'reader', book })} openHighlight={openPlace} />
+    {:else if screen.name === 'highlights'}
+      <Highlights only={screen.reading?.id ?? null} open={openPlace} />
     {:else}
-      <Highlights only={screen.reading?.id ?? null} open={openHighlight} />
+      <Vocabulary only={screen.reading?.id ?? null} open={openPlace} />
     {/if}
   </div>
 {/if}

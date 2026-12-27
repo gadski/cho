@@ -111,6 +111,7 @@ as `POST /api/assist/<method>`. The interface side starts in `ui/src/lib/assist.
 | `reading.rs` | What the reader has seen, and search in the rest. |
 | `chat.rs` | The conversation about a book, and answers from further ahead. |
 | `chapters.rs` | Main points, quiz and the charm's comments, prepared once 10% of a chapter is read. |
+| `words.rs` | The vocabulary: which translations are words, their sentences, and the files for Anki and spreadsheets. |
 | `repair.rs` | Checks of doubtful PDF pages. |
 | `store.rs` | `assistant.db`, beside `cho.db`. |
 
@@ -121,6 +122,10 @@ Rules that are easy to break:
 - Put all text from books and readers through `esc()`, and start every message with a tag. Claude Code
   turns `@path` into the file's contents and a leading `/` into a command, even with tools switched off.
 - Prepared chapters cover text the reader has not reached. Only what is on or before the page may be shown.
+- A translated word or phrase of up to six words goes to `words`, keyed by its sentence, because the same word means something else in another one. Longer passages and whole sentences go to `answers`.
+- `words` is made on first use, together with the words among older answers. `user_version` stays 1, so an older cho still opens the file.
+- `sentences` in `text.rs` finds the same sentence as `sentences` in `anchors.ts`. Change them together.
+- The Anki file names each note by the id of its word. Never change how that id is made, or a second import doubles every card.
 - A book without contents gets questions but no main points or quiz, because its parts are cut at arbitrary places.
 - A PDF scrolls, so its chapter end does not take over the page. The footer offers it once the next chapter begins.
 - The charm speaks at most twice a chapter, once if its comments go unopened (`chapters.rs`, `ui/src/lib/charm.ts`).

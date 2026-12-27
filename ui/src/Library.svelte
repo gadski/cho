@@ -46,7 +46,7 @@
       await api.removeBook(book.id);
       // Claude Code's copy of the conversation goes too. It must not stop the removal.
       void assist.forget(book.id).catch(console.error);
-      toast.show(`Removed ${book.title}. Its highlights return if you add it again.`);
+      toast.show(`Removed ${book.title}. Its highlights and words return if you add it again.`);
     } catch (e) {
       toast.show(String(e));
     }

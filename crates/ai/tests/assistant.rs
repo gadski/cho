@@ -45,6 +45,43 @@ fn talks_to_claude_code() {
     desk.mode("crash_once");
     assert_eq!(desk.translate(0, 17).unwrap().0["text"], "An answer.");
 
+    // A word is kept with its sentence, and a whole sentence is not a word.
+    let words = |query: &str| desk.call("words.list", json!({ "query": query })).unwrap().0;
+    assert_eq!(words(""), json!([]));
+    let before = desk.heard("message").len();
+    assert_eq!(desk.translate(6, 10).unwrap().0["word"], true);
+    let list = words("BETA test");
+    let word = &list[0];
+    assert_eq!((&word["word"], &word["before"], &word["after"]), (&json!("beta"), &json!("Alpha "), &json!(" gamma.")));
+    assert_eq!((&word["translation"], &word["bookTitle"], &word["chapter"]), (&json!("An answer"), &json!("Test Book"), &json!("First")));
+    assert_eq!(words("nothing"), json!([]));
+    // Removed, it is gone until it is asked again, which costs nothing.
+    desk.call("words.remove", json!({ "id": word["id"] })).unwrap();
+    assert_eq!(words(""), json!([]));
+    desk.translate(6, 10).unwrap();
+    assert_eq!((words("").as_array().unwrap().len(), desk.heard("message").len()), (1, before + 1));
+    let file = desk.call("words.export", json!({ "format": "csv" })).unwrap().0;
+    assert!(file.as_str().unwrap().contains("beta,An answer,,Alpha beta gamma.,Test Book,A. Writer,First,"), "{file}");
+
+    // The library of an older cho has its words among the answers, some at places that moved since.
+    let library = dir.path().join("lib");
+    let db = rusqlite::Connection::open(library.join("assistant.db")).unwrap();
+    db.execute_batch("DROP TABLE words").unwrap();
+    for (passage, start, end) in [("rest", 49, 53), ("gamma", 40, 45), ("a", 1, 2), ("omega", 3, 8), ("Then rest a while.", 44, 62)] {
+        db.execute(
+            "INSERT INTO answers VALUES (?1, 'translate', 'Russian', ?2, 0, ?3, ?4, 'отдых — покой', 1)",
+            rusqlite::params![desk.book, passage, start, end],
+        )
+        .unwrap();
+    }
+    let ai = cho_ai::Assistant::open(desk.core.clone(), &library, Box::<cho_ai::keys::InMemory>::default()).unwrap();
+    let list = ai.call("words.list", json!({}), &mut |_| {}).unwrap();
+    let mut found: Vec<_> = list.as_array().unwrap().iter().map(|w| [&w["word"], &w["before"], &w["after"], &w["note"]].map(|v| v.as_str().unwrap())).collect();
+    found.sort();
+    assert_eq!(found, [["a", "Then rest ", " while.", "покой"], ["gamma", "Alpha beta ", ".", "покой"], ["omega", "", "", "покой"], ["rest", "Then ", " a while.", "покой"]]);
+    let gamma = list.as_array().unwrap().iter().find(|w| w["word"] == "gamma").unwrap();
+    assert_eq!(gamma["start"], 11);
+
     // The chat knows what was read and nothing else.
     desk.core.record_reading(&desk.book, 0, 0, 60, 60_000).unwrap();
     let before = desk.heard("message").len();

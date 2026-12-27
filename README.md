@@ -29,6 +29,8 @@ You can switch its comments off in the settings.
 
 **Explain and translate.** Click a sentence, then press <kbd>E</kbd> or <kbd>T</kbd>. The answer opens in the margin and never covers the text. You can translate into eleven languages.
 
+**Build a vocabulary.** Double-click a word, or drag over a short phrase, and press <kbd>T</kbd>. You get the meaning that fits this sentence and a short note. cho saves it with the sentence under **Vocabulary** in the library, where you can search, filter by book and jump back to the place. Export the list as a table (CSV) or for Anki. In Anki, choose **File**, then **Import**. When you import a newer file later, Anki adds only the new words.
+
 ![A sentence translated into Russian, in the night theme](docs/images/translate.png)
 
 **Discuss the book.** The chat gets only the text you have read. If the answer comes later in the book, cho says so, and you choose whether to hear it.
@@ -61,7 +63,7 @@ When a new version is out, the library shows **Update to** and its number, next 
 1. Click **Update to**. cho downloads the new version and checks its signature.
 2. Click **Restart to update**.
 
-To look for a new version yourself, click **Check for updates** at the bottom of the library. Your books, highlights, settings and API key stay. If macOS then asks whether cho may use the key in your Keychain, enter the password of your Mac and click **Always Allow**.
+To look for a new version yourself, click **Check for updates** at the bottom of the library. Your books, highlights, vocabulary, settings and API key stay. If macOS then asks whether cho may use the key in your Keychain, enter the password of your Mac and click **Always Allow**.
 
 Version 0.1.0 has no update button. Install the version after it by hand, as above: drag it to your Applications folder and choose **Replace**. All versions are on the [releases page](https://github.com/gadski/cho/releases).
 

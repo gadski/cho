@@ -110,6 +110,34 @@ pub fn tidy(s: &str) -> String {
     join_lines(s).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Grows a range to the full sentences it touches, staying inside `within`. The web view does the
+/// same with the browser's rules, in `sentences` of `anchors.ts`.
+pub fn sentences(text: &str, (start, end): (usize, usize), within: (usize, usize)) -> (usize, usize) {
+    static END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"[.!?…]+[”"’'»)\]]*\s+|[。！？]+[」』）”]*"#).unwrap());
+    static SHORT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?:^|[\s(«“".])(?:\p{Lu}|Dr|Mr|Mrs|Ms|Prof|St|vs|e\.g|i\.e|Дж|Св|Ст|проф|напр|см|ср|рис|табл)\.\s*$"#).unwrap()
+    });
+    static OPEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\([^()]{0,200}$").unwrap());
+    static GOES_ON: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\s,;:–—-]*\p{Ll}").unwrap());
+    let part = slice16(text, within.0, within.1);
+    let (from, to) = (byte_at(part, start.saturating_sub(within.0)), byte_at(part, end.saturating_sub(within.0)));
+    let (mut a, mut b) = (0, part.len());
+    for m in END.find_iter(part) {
+        let (before, after) = (&part[a..m.end()], &part[m.end()..]);
+        if (SHORT.is_match(before) && !before.trim_end().ends_with(" I.")) || OPEN.is_match(before) || GOES_ON.is_match(after) {
+            continue;
+        }
+        if m.end() <= from {
+            a = m.end();
+        } else if m.end() >= to {
+            b = m.end();
+            break;
+        }
+    }
+    let at = |byte: usize| within.0 + len16(&part[..byte]);
+    trim_range(text, at(a), at(b))
+}
+
 const CONTEXT: usize = 48;
 
 /// Text kept next to an offset range so it can be found again if the offsets ever shift.
@@ -198,6 +226,22 @@ mod tests {
         assert_eq!(slice16(s, 1, 3), "😀");
         assert_eq!(slice16(s, 3, 4), "б");
         assert_eq!(slice16(s, 5, 99), "c");
+    }
+
+    #[test]
+    fn grows_a_word_to_its_sentence() {
+        let grow = |text: &str, part: &str| {
+            let start = len16(&text[..text.find(part).unwrap()]);
+            let (a, b) = sentences(text, (start, start + len16(part)), (0, len16(text)));
+            slice16(text, a, b).to_string()
+        };
+        assert_eq!(grow("First 😀 one. The second\none is here! Third.", "second"), "The second\none is here!");
+        assert_eq!(grow("A b c. D e f. G h i.", "c. D"), "A b c. D e f.");
+        assert_eq!(grow("One. Then Dr. Smith met J. K. Rowling. She said no.", "met"), "Then Dr. Smith met J. K. Rowling.");
+        assert_eq!(grow("One. Some ask (“Shall we?”) or judge (“Is it?”). Next.", "ask"), "Some ask (“Shall we?”) or judge (“Is it?”).");
+        assert_eq!(grow("Раз два. Три четыре? Пять.", "четыре"), "Три четыре?");
+        assert_eq!(grow("He and I. They left.", "He"), "He and I.");
+        assert_eq!(grow("One. “Go!” he said. Two.", "said"), "“Go!” he said.");
     }
 
     #[test]

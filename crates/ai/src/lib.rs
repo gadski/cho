@@ -13,6 +13,7 @@ mod provider;
 mod reading;
 mod repair;
 mod store;
+mod words;
 
 pub use provider::{AiError, Provider};
 
@@ -31,7 +32,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use store::{Quote, Store};
+use store::{Quote, Store, Word};
 
 /// Receives `{"text": …}` while an answer is written, `{"reset": true}` when it starts again
 /// from the beginning, and `{"next": true}` when a second answer follows the first.
@@ -84,6 +85,8 @@ pub struct Assistant {
     parts: Mutex<HashMap<String, Arc<Vec<Part>>>>,
     preparing: Mutex<HashSet<String>>,
     failed: Mutex<HashMap<String, (AiError, Instant)>>,
+    /// Whether the vocabulary has the words from before it existed.
+    words_ready: Mutex<bool>,
 }
 
 fn arg<T: DeserializeOwned>(params: &Value, name: &str) -> Result<T> {
@@ -105,6 +108,7 @@ impl Assistant {
             parts: Mutex::default(),
             preparing: Mutex::default(),
             failed: Mutex::default(),
+            words_ready: Mutex::default(),
         });
         let weak = Arc::downgrade(&this);
         let moving = weak.clone();
@@ -112,11 +116,15 @@ impl Assistant {
             let Some(this) = moving.upgrade() else { return };
             lock(&this.parts).remove(book);
             let chapters = this.parts(book).map(|p| p.iter().map(|p| (p.start, p.end, p.text_hash.clone())).collect());
+            let _still = lock(&this.words_ready); // Old words must not be saved with old places meanwhile.
             if let Err(e) = chapters.and_then(|c: Vec<_>| Ok(this.store.move_places(book, moves, &c)?)) {
                 eprintln!("The assistant could not follow the changed text of a book: {e:?}");
             }
         });
         std::thread::spawn(move || {
+            if let Some(this) = weak.upgrade() {
+                let _ = this.ready_words().map_err(|e| eprintln!("The old words are not in the vocabulary yet: {e:?}"));
+            }
             while let Some(this) = weak.upgrade() {
                 this.close_idle();
                 drop(this);
@@ -186,6 +194,17 @@ impl Assistant {
                 let range = (arg(p, "section")?, arg(p, "start")?, arg(p, "end")?);
                 self.passage(&book()?, &arg::<String>(p, "task")?, range, arg(p, "page")?, stop, out)?
             }
+
+            "words.list" => json!(self.words(None, &arg::<Option<String>>(p, "query")?.unwrap_or_default())?),
+            "words.remove" => {
+                self.store.show_word(&arg::<String>(p, "id")?, false)?;
+                Value::Null
+            }
+            "words.restore" => {
+                self.store.show_word(&arg::<String>(p, "id")?, true)?;
+                Value::Null
+            }
+            "words.export" => json!(self.export_words(arg::<Option<String>>(p, "book")?.as_deref(), arg(p, "format")?)?),
 
             "chat.list" => self.chat_list(&book()?, arg(p, "page")?)?,
             "chat.ask" => json!(self.ask(&serde_json::from_value(p.clone()).map_err(|e| AiError::other(e.to_string()))?, stop, out)?),
@@ -340,8 +359,17 @@ impl Assistant {
             return Err(AiError::other(if text.is_empty() { "There is no text here" } else { "This passage is too long. Select a shorter one." }));
         }
         let quote = Quote { section, start, end, text };
-        if let Some(answer) = self.store.answer(book, task, &language, &quote.text)? {
-            return Ok(json!({ "text": answer, "stopped": false }));
+        // A word means something else in another sentence, so it is kept with its sentence.
+        let word = if task == "translate" { self.word_at(book, &language, &quote)? } else { None };
+        let known = match &word {
+            Some(word) => self.store.word_answer(&word.id)?,
+            None => self.store.answer(book, task, &language, &quote.text)?,
+        };
+        if let Some(answer) = known {
+            if let Some(word) = &word {
+                self.store.show_word(&word.id, true)?;
+            }
+            return Ok(json!({ "text": answer, "stopped": false, "word": word.is_some() }));
         }
 
         let info = self.core.book(book)?;
@@ -380,8 +408,12 @@ impl Assistant {
             }
         };
         if !done.stopped {
-            self.store.save_answer(book, task, &language, &quote, done.text.trim())?;
+            let answer = done.text.trim();
+            match &word {
+                Some(word) => self.store.save_word(&Word { answer: answer.into(), ..word.clone() })?,
+                None => self.store.save_answer(book, task, &language, &quote, answer)?,
+            }
         }
-        Ok(json!({ "text": done.text.trim(), "stopped": done.stopped }))
+        Ok(json!({ "text": done.text.trim(), "stopped": done.stopped, "word": word.is_some() && !done.stopped }))
     }
 }

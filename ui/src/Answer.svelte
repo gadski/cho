@@ -14,7 +14,7 @@
 </script>
 
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { getContext, onMount } from 'svelte';
   import { assist, newJob, type Message, type Page } from './lib/assist';
   import type { Conversation } from './lib/conversation.svelte';
   import Ask from './Ask.svelte';
@@ -32,11 +32,14 @@
     close: () => void; chat: () => void; copy: (text: string) => void;
   } = $props();
 
+  const vocabulary = getContext<() => void>('vocabulary');
+
   // A card never changes its passage: the reader makes a new one.
   // svelte-ignore state_referenced_locally
   const { key, kind, at, comment } = card;
   let answer = $state(comment ?? '');
   let writing = $state(false);
+  let kept = $state(false);
   let error = $state.raw<unknown>(null);
   let question = $state('');
   let mine = $state.raw<number[]>([]);
@@ -59,6 +62,7 @@
         answer = e.reset ? '' : answer + (e.text ?? '');
       });
       answer = done.text;
+      kept = !!done.word;
     } catch (e) {
       error = e;
     }
@@ -108,6 +112,7 @@
   <Ask bind:value={question} placeholder={mine.length || answer ? 'Ask a follow-up' : 'Ask about this passage'} focus={kind === 'ask'}
     busy={!!talk.pending || writing} {send} leave={close}
     stop={() => (writing ? void assist.stop(job) : talk.stop())} />
+  {#if kept}<button class="btn more" onclick={vocabulary}>Saved to your vocabulary</button>{/if}
   {#if mine.length}<button class="btn more" onclick={chat}>Continue in the chat</button>{/if}
 </aside>
 
@@ -121,6 +126,6 @@
   .body { overflow: auto; display: flex; flex-direction: column; gap: 14px; min-height: 0; margin-right: -8px; padding-right: 8px; }
   .body:not(:has(> *)) { display: none; }
   .quote { font: 400 14px/21px var(--book-font); display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; flex: none; }
-  .more { align-self: flex-start; color: var(--mute); font-weight: 400; margin: -4px 0 -6px -6px; }
+  .more { align-self: flex-start; color: var(--mute); font-weight: 400; margin: -4px 0 -6px -12px; }
   .strip { width: min(620px, calc(100vw - var(--side) - 24px)); max-height: 46vh; }
 </style>

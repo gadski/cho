@@ -16,6 +16,11 @@ export interface Message {
 }
 /** How cho reaches Claude: through Claude Code, or with an API key. */
 export type Provider = 'claude_code' | 'api';
+/** A translated word or short phrase. Its sentence is `before`, the word, `after`, or unknown. */
+export interface Word extends Omit<Quote, 'text'> {
+  id: string; book: string; bookTitle: string; chapter: string | null;
+  word: string; translation: string; note: string; before: string; after: string;
+}
 export interface Settings { provider: Provider; model: string; translateTo: string; explainIn: string; charm: boolean; prepare: boolean }
 interface Window5h { utilization: number; resetsAt: number }
 export interface Status {
@@ -93,7 +98,12 @@ export const assist = {
   stop: (id: string) => call<null>('stop', { id }),
 
   passage: (p: { book: string; task: 'explain' | 'translate'; section: number; start: number; end: number; page: Page; job: string }, on: On) =>
-    call<{ text: string; stopped: boolean }>('passage', p, on),
+    call<{ text: string; stopped: boolean; /** It is in the vocabulary now. */ word?: boolean }>('passage', p, on),
+
+  words: (query = '') => call<Word[]>('words.list', { query }),
+  removeWord: (id: string) => call<null>('words.remove', { id }),
+  restoreWord: (id: string) => call<null>('words.restore', { id }),
+  exportWords: (book: string | null, format: 'csv' | 'anki') => call<string>('words.export', { book, format }),
 
   chat: (book: string, page: Page) => call<{ messages: Message[]; knows: string; gaps: boolean }>('chat.list', { book, page }),
   ask: (p: { book: string; page: Page; text: string; quote?: Omit<Quote, 'text'>; about?: string; ahead: boolean; job: string }, on: On) =>
