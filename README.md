@@ -1,9 +1,9 @@
 <p align="center"><img src="docs/images/banner.svg" alt="cho: a calm book reader for the Mac, with a panda in the margin" width="860"></p>
 
 <p align="center">
-  <a href="https://github.com/gadski/cho/releases/latest"><img src="https://img.shields.io/github/v/release/gadski/cho?label=version&color=2F43C8" alt="Latest version"></a>
-  <a href="#install"><img src="https://img.shields.io/badge/macOS-14.2%2B-1C2028" alt="Needs macOS 14.2 or later"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-4F8F45" alt="MIT licence"></a>
+  <a href="https://github.com/gadski/cho/releases/latest">Latest version</a> ·
+  <a href="#install">macOS 14.2 or later</a> ·
+  <a href="LICENSE">MIT licence</a>
 </p>
 
 cho is a Mac app for reading EPUB and PDF books. A panda named cho sits in the margin. It explains and translates sentences, talks with you about what you have read, and quizzes you after a chapter. It takes care not to spoil what comes next.
