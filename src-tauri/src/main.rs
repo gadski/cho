@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod update;
+
 use cho_ai::keys::Keychain;
 use cho_ai::{AiError, Assistant};
 use cho_core::{api, Core};
@@ -65,21 +67,31 @@ fn open_url(app: AppHandle, url: String) -> Result<(), String> {
     app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
 }
 
+/// A library that was moved for a test does not share the reader's key.
+fn keychain() -> Keychain {
+    Keychain(if std::env::var_os("CHO_DATA").is_some() { "cho test" } else { "cho" }.into())
+}
+
 fn main() {
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == update::TAKE_KEY) {
+        std::process::exit(update::take_key());
+    }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Opened::default())
+        .manage(update::Updates::default())
         .setup(|app| {
             let dir = match std::env::var_os("CHO_DATA") {
                 Some(dir) => PathBuf::from(dir),
                 None => app.path().app_data_dir()?,
             };
             let core = Arc::new(Core::open(&dir, "book://localhost")?);
-            // A library that was moved for a test does not share the reader's key.
-            let service = if std::env::var_os("CHO_DATA").is_some() { "cho test" } else { "cho" };
-            app.manage(Assistant::open(core.clone(), &dir, Box::new(Keychain(service.into())))?);
+            app.manage(Assistant::open(core.clone(), &dir, Box::new(keychain()))?);
             app.manage(core);
+            #[cfg(feature = "rehearse-update")]
+            update::rehearse(app.handle().clone());
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol("book", |ctx, request, responder| {
@@ -99,7 +111,17 @@ fn main() {
                 responder.respond(response);
             });
         })
-        .invoke_handler(tauri::generate_handler![call, assist, pick_books, save_text, take_opened, open_url])
+        .invoke_handler(tauri::generate_handler![
+            call,
+            assist,
+            pick_books,
+            save_text,
+            take_opened,
+            open_url,
+            update::update_check,
+            update::update_download,
+            update::update_install
+        ])
         .build(tauri::generate_context!())
         .expect("cho could not start");
 

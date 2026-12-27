@@ -15,3 +15,9 @@ cho-ai.workspace = true
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "~2.8" # 2.9 needs Rust 1.94
 tauri-plugin-opener = "2"
+# Uses the TLS of the Mac, like the assistant does.
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["native-tls", "system-proxy", "zip"] }
+
+[features]
+# Makes an app that updates itself as soon as it starts. Only for the test in mac-app.yml.
+rehearse-update = []

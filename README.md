@@ -52,9 +52,18 @@ You need macOS 14.2 or later. The download runs on Apple silicon and Intel, but 
 5. Enter your password, then open cho.
 6. Drop a book on the window.
 
-You do steps 3 to 5 once for each version you download. macOS shows this warning because cho is not registered with Apple, which needs a paid developer account. On macOS 14, skip steps 3 and 4: hold Control, click cho, and choose **Open**. If you would rather not do this, build cho yourself.
+You do steps 3 to 5 once for each version you download yourself. macOS shows this warning because cho is not registered with Apple, which needs a paid developer account. On macOS 14, skip steps 3 and 4: hold Control, click cho, and choose **Open**. If you would rather not do this, build cho yourself.
 
-cho does not update itself. New versions appear on the [releases page](https://github.com/gadski/cho/releases).
+### Update
+
+When a new version is out, the library shows **Update to** and its number, next to **Add a book**. Nothing appears while you read.
+
+1. Click **Update to**. cho downloads the new version and checks its signature.
+2. Click **Restart to update**.
+
+To look for a new version yourself, click **Check for updates** at the bottom of the library. Your books, highlights, settings and API key stay. If macOS then asks whether cho may use the key in your Keychain, enter the password of your Mac and click **Always Allow**.
+
+Version 0.1.0 has no update button. Install the version after it by hand, as above: drag it to your Applications folder and choose **Replace**. All versions are on the [releases page](https://github.com/gadski/cho/releases).
 
 ### Build it yourself
 
@@ -132,6 +141,7 @@ cho keeps the key in the Keychain of your Mac. **Remove key** deletes it from th
 - When you let Claude check doubtful pages of a PDF, cho sends the text of those pages and the pages beside them. It asks you first, once for each book.
 - To prepare the main points and quiz, cho sends the whole chapter once you have read a tenth of it. You can turn this off.
 - cho keeps your conversations on your Mac. Claude Code keeps its own copy, which cho deletes when you start a new conversation or remove the book.
+- cho asks GitHub for the number of the newest version when it opens, and once a day while it is open. It downloads that version only when you click. The request says nothing about you or your books, but GitHub sees your IP address, as any website does.
 - cho has no sign-in of its own and does not read your Claude login. An API key is stored only in the macOS Keychain.
 
 ## Work on cho
@@ -144,7 +154,7 @@ cargo test -p cho-core -p cho-ai                      # test the core and the as
 npm --prefix ui run check && npm --prefix ui test     # check and test the interface
 ```
 
-GitHub builds and tests the Mac app for every pull request ([mac-app.yml](.github/workflows/mac-app.yml)). To publish a new version, raise `version` in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, and merge both to `main` once the pull request has passed, including the start on Apple silicon.
+GitHub builds and tests the Mac app for every pull request ([mac-app.yml](.github/workflows/mac-app.yml)). To publish a new version, raise `version` in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, and merge both to `main` once the pull request has passed, including the start on Apple silicon. Everyone who has cho is then offered that version. Updates are signed with a key that is kept in the secrets of this repository.
 
 ## Licence and credits
 

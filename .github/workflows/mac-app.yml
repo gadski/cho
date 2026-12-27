@@ -42,10 +42,39 @@ jobs:
         run: ui/node_modules/.bin/tauri build --target universal-apple-darwin --bundles app,dmg -- --locked
 
       - run: mv target/universal-apple-darwin/release/bundle/dmg/*.dmg cho.dmg
+      - name: Pack the app for people who update from inside cho
+        run: COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -czf cho.app.tar.gz -C target/universal-apple-darwin/release/bundle/macos cho.app
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cho
-          path: cho.dmg
+          path: |
+            cho.dmg
+            cho.app.tar.gz
+          if-no-files-found: error
+
+      # An updater that does not work cannot be repaired by an update. So an older cho, made here with
+      # a key made here, has to replace itself with the app above. It never leaves this workflow.
+      - name: Build an older cho that updates itself
+        run: |
+          tauri="$PWD/ui/node_modules/.bin/tauri"
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "cho") | .version')
+          mkdir rehearsal
+          "$tauri" signer generate --ci --password rehearsal --write-keys "$RUNNER_TEMP/rehearsal.key" > /dev/null
+          cp cho.app.tar.gz rehearsal/new.app.tar.gz
+          "$tauri" signer sign --private-key-path "$RUNNER_TEMP/rehearsal.key" --password rehearsal \
+            --app-version "$version" rehearsal/new.app.tar.gz > /dev/null
+          jq -n --arg version "$version" --rawfile signature rehearsal/new.app.tar.gz.sig \
+            '{ $version, platforms: (["darwin-aarch64", "darwin-x86_64"] | map({ key: ., value: { signature: ($signature | rtrimstr("\n")), url: "http://127.0.0.1:4712/new.app.tar.gz" } }) | from_entries) }' \
+            > rehearsal/latest.json
+          jq -n --rawfile pubkey "$RUNNER_TEMP/rehearsal.key.pub" \
+            '{ version: "0.0.1", plugins: { updater: { pubkey: ($pubkey | rtrimstr("\n")), endpoints: ["http://127.0.0.1:4712/latest.json"], dangerousInsecureTransportProtocol: true } } }' \
+            > "$RUNNER_TEMP/older.json"
+          "$tauri" build --target universal-apple-darwin --bundles app --features rehearse-update --config "$RUNNER_TEMP/older.json" -- --locked
+          COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -czf rehearsal/old.app.tar.gz -C target/universal-apple-darwin/release/bundle/macos cho.app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rehearsal
+          path: rehearsal
           if-no-files-found: error
 
   start-intel:
@@ -55,6 +84,8 @@ jobs:
     env:
       ARCH: x86_64
     steps: &start
+      - id: machine
+        run: echo "found=true" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: cho
@@ -79,10 +110,45 @@ jobs:
           test -f "$CHO_DATA/cho.db"
           screencapture -x screen.png
           kill "$app"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rehearsal
+          path: rehearsal
+      - name: Check that an older version can replace itself
+        timeout-minutes: 5
+        env:
+          CHO_DATA: ${{ runner.temp }}/library-of-the-older-version
+        run: |
+          app=/Applications/cho.app
+          version() { plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist"; }
+          tar -xzf rehearsal/old.app.tar.gz -C /Applications
+          test "$(version)" = 0.0.1
+          python3 -m http.server 4712 --bind 127.0.0.1 --directory rehearsal &
+          server=$!
+          curl --silent --fail --output /dev/null --retry 60 --retry-delay 1 --retry-all-errors --max-time 5 http://127.0.0.1:4712/latest.json
+          # Opened as from the Finder, so that macOS judges cho by its own permissions and not by those of this script.
+          touch old.log
+          open --env CHO_DATA="$CHO_DATA" --stdout "$PWD/old.log" --stderr "$PWD/old.log" "$app"
+          for _ in $(seq 60); do
+            sleep 1
+            if test "$(version)" != 0.0.1 || grep -q failed old.log; then break; fi
+          done
+          # The new version has started by now, unless macOS is waiting for an answer about the Keychain.
+          sleep 15
+          cat old.log
+          test "$(version)" = "$(jq -r .version rehearsal/latest.json)"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          pgrep -lf "$app/Contents/MacOS/cho"
+          if grep -E "not handed over|failed" old.log; then exit 1; fi
+          test "$(sqlite3 "$CHO_DATA/cho.db" "SELECT value FROM settings WHERE key = 'rehearsal'")" = '"kept"'
+          security find-generic-password -s "cho test" -a "Claude API key" > /dev/null
+          screencapture -x screen-updated.png
+          pkill -f "$app/Contents/MacOS/cho"
+          kill "$server"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: screen-${{ env.ARCH }}
-          path: screen.png
+          path: screen*.png
 
   start-apple-silicon:
     name: start on Apple silicon
@@ -90,17 +156,20 @@ jobs:
     runs-on: macos-26
     env:
       ARCH: arm64
+    outputs:
+      machine: ${{ steps.machine.outputs.found }}
     steps: *start
 
   release:
     needs: [build, start-intel, start-apple-silicon]
-    # When GitHub has no Apple silicon machine free, it cancels that job after about 15 minutes.
+    # When GitHub has no Apple silicon machine free, it gives up on that job after about 15 minutes, and
+    # does not say so in the result. But then the job has no output, because not even its first step ran.
     # That does not hold up a release, because the pull request was tested there before it was merged.
     # A test that ran and failed does.
     if: >-
       !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
       needs.build.result == 'success' && needs.start-intel.result == 'success' &&
-      (needs.start-apple-silicon.result == 'success' || needs.start-apple-silicon.result == 'cancelled')
+      (needs.start-apple-silicon.result == 'success' || needs.start-apple-silicon.outputs.machine != 'true')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -111,8 +180,30 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - if: needs.start-apple-silicon.result == 'cancelled'
+      - if: needs.start-apple-silicon.result != 'success'
         run: echo "::warning::This build was not started on Apple silicon, because GitHub had no machine free."
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cho
+      - run: npm --prefix ui ci --ignore-scripts
+      # Every change to main is signed, also when nothing is published, so that a lost or wrong key
+      # shows up early. An installed cho refuses an update that this key did not sign.
+      - name: Sign the update
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "cho") | .version')
+          ui/node_modules/.bin/tauri signer sign --app-version "$version" cho.app.tar.gz > /dev/null
+      - name: Check the signature with the public key that is in the app
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq minisign
+          jq -r .plugins.updater.pubkey src-tauri/tauri.conf.json | base64 -d > cho.pub
+          base64 -d cho.app.tar.gz.sig > cho.minisig
+          minisign -Vm cho.app.tar.gz -x cho.minisig -p cho.pub
       - name: See whether this version is already out
         id: version
         run: |
@@ -124,14 +215,15 @@ jobs:
           else
             echo "tag=v$version" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: steps.version.outputs.tag
-        with:
-          name: cho
       - name: Publish
         if: steps.version.outputs.tag
         env:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
-          gh release create "$TAG" cho.dmg --target "$GITHUB_SHA" --title "cho ${TAG#v}" --generate-notes \
-            --notes "Download **cho.dmg** below. macOS asks you to confirm the first time you open cho: [how to do that](https://github.com/$GH_REPO#install)."
+          # cho reads latest.json to find out about a new version.
+          jq -n --arg version "${TAG#v}" --rawfile signature cho.app.tar.gz.sig \
+            --arg url "https://github.com/$GH_REPO/releases/download/$TAG/cho.app.tar.gz" \
+            '{ $version, platforms: (["darwin-aarch64", "darwin-x86_64"] | map({ key: ., value: { signature: ($signature | rtrimstr("\n")), $url } }) | from_entries) }' \
+            > latest.json
+          gh release create "$TAG" cho.dmg cho.app.tar.gz latest.json --target "$GITHUB_SHA" --title "cho ${TAG#v}" --generate-notes \
+            --notes "If your cho has **Check for updates** at the bottom of the library, update there. Otherwise download **cho.dmg** below. macOS asks you to confirm the first time you open cho: [how to do that](https://github.com/$GH_REPO#install)."

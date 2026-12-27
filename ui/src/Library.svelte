@@ -3,6 +3,7 @@
   import { api, type Book, type Highlight } from './lib/api';
   import { minutesLeft } from './lib/actions';
   import { toast } from './lib/toast.svelte';
+  import { updates } from './lib/updates.svelte';
   import Cover from './Cover.svelte';
   import Icon from './Icon.svelte';
 
@@ -106,11 +107,22 @@
       </ul>
     </section>
   {/if}
+
+  {#if updates.current}
+    <footer class="mute">
+      <span>cho {updates.current}</span>
+      {#if updates.problem && !updates.next}<span role="status">{updates.problem}</span>{/if}
+      {#if updates.step === 'checking'}<span role="status">Looking for a new version</span>
+      {:else if updates.step === 'newest'}<span role="status">This is the newest version.</span>
+      {:else if !updates.next}<button class="btn" onclick={() => void updates.check()}>Check for updates</button>{/if}
+    </footer>
+  {/if}
 </main>
 
 <style>
   main { flex: 1; overflow: auto; padding: 36px clamp(28px, 7vw, 96px) 60px; display: flex; flex-direction: column; gap: 52px; }
   .empty { margin: auto; font: 500 20px/28px var(--ui-font); color: var(--mute); }
+  footer { margin-top: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 36px; font-size: 14px; }
   .plain { border: 0; padding: 0; background: none; text-align: left; border-radius: 3px; }
   .current { display: flex; flex-wrap: wrap; gap: 32px 48px; align-items: flex-end; }
   .about { flex: 1 1 300px; display: flex; flex-direction: column; align-items: flex-start; gap: 20px; }
