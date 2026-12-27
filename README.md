@@ -19,7 +19,7 @@ You can switch its comments off in the settings.
 
 ## What it does
 
-**Reading.** EPUB and PDF, with contents, search, highlights and notes. A PDF can be read as a book or as its original pages. There are three text sizes and three themes: day, sepia and night. You can save your highlights as a Markdown file.
+**Reading.** EPUB and PDF, with contents, search, highlights and notes. A PDF can be read as a book or as its original pages. If some pages may look wrong as a book, often because of a table, cho offers to have Claude check them. There are three text sizes and three themes: day, sepia and night. You can save your highlights as a Markdown file.
 
 **Explain and translate.** Click a sentence, then press <kbd>E</kbd> or <kbd>T</kbd>. The answer opens in the margin and never covers the text. You can translate into eleven languages.
 
@@ -109,6 +109,7 @@ cho keeps the key in the Keychain of your Mac. **Remove key** deletes it from th
 
 - Your library stays on your Mac, in `~/Library/Application Support/app.cho.reader`.
 - When you use the AI, book text goes to Anthropic through your own Claude account or API key. An explanation sends the sentence and the text around it. The chat sends what you have read and your highlights, and later passages only when you ask for them.
+- When you let Claude check doubtful pages of a PDF, cho sends the text of those pages and the pages beside them. It asks you first, once for each book.
 - To prepare the main points and quiz, cho sends the whole chapter once you have read a tenth of it. You can turn this off.
 - cho keeps your conversations on your Mac. Claude Code keeps its own copy, which cho deletes when you start a new conversation or remove the book.
 - cho has no sign-in of its own and does not read your Claude login. An API key is stored only in the macOS Keychain.
