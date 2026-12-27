@@ -27,7 +27,7 @@ pub enum BlockKind {
     Figure,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Block {
     pub kind: BlockKind,
     #[serde(default)]
@@ -54,7 +54,7 @@ pub struct Block {
 }
 
 /// How a stretch of a page looks: bold, italic, superscript, marked in the file, or a link.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Mark {
     Link(usize, usize, usize, String, String),
@@ -62,7 +62,7 @@ pub enum Mark {
 }
 
 impl Mark {
-    fn run(&self) -> Run {
+    pub fn run(&self) -> Run {
         match self {
             Mark::Link(p, a, b, ..) | Mark::Look(p, a, b, _) => (*p, *a, *b),
         }
@@ -70,6 +70,13 @@ impl Mark {
 }
 
 impl Block {
+    pub fn new(kind: BlockKind) -> Self {
+        Block {
+            kind, runs: vec![], marks: vec![], level: None, center: false, indents: None, cells: None,
+            image: None, width: None, alt: None, ink: false,
+        }
+    }
+
     /// Every stretch of the block, in order.
     pub fn all_runs(&self) -> impl Iterator<Item = &Run> {
         self.runs.iter().chain(self.cells.iter().flatten().flatten().flatten())
@@ -454,6 +461,39 @@ fn look_at(marks: &[&Mark], at: usize) -> Look {
     look
 }
 
+/// Puts repaired blocks in the place of those with the same words and pictures. False if there
+/// is no such stretch, as when the quick reading has changed since the repair.
+pub fn replace(blocks: &mut Vec<Block>, new: &[Block], pages: &[String]) -> bool {
+    let covers = |list: &[Block]| {
+        let mut letters: Vec<(usize, usize)> = vec![];
+        for &(page, start, end) in list.iter().flat_map(Block::all_runs) {
+            let mut at = start;
+            for c in pages.get(page).map_or("", |t| slice16(t, start, end)).chars() {
+                if !c.is_whitespace() {
+                    letters.push((page, at));
+                }
+                at += c.len_utf16();
+            }
+        }
+        letters.sort_unstable();
+        let mut images: Vec<String> = list.iter().filter_map(|b| b.image.clone()).collect();
+        images.sort_unstable();
+        (letters, images)
+    };
+    let wanted = covers(new);
+    let touches = |b: &Block| {
+        let (letters, images) = covers(std::slice::from_ref(b));
+        letters.first().is_some_and(|l| wanted.0.binary_search(l).is_ok()) || images.iter().any(|i| wanted.1.contains(i))
+    };
+    let Some(first) = blocks.iter().position(touches) else { return false };
+    let last = blocks.iter().rposition(touches).unwrap_or(first);
+    if covers(&blocks[first..=last]) != wanted {
+        return false;
+    }
+    blocks.splice(first..=last, new.iter().cloned());
+    true
+}
+
 /// Finds places in the book on the pages it was printed on, and the other way round.
 #[derive(Debug, Default)]
 pub struct Places {
@@ -531,7 +571,7 @@ mod tests {
     use crate::text::mark_line_hyphens;
 
     fn block(kind: BlockKind, runs: &[Run]) -> Block {
-        Block { kind, runs: runs.to_vec(), marks: vec![], level: None, center: false, indents: None, cells: None, image: None, width: None, alt: None, ink: false }
+        Block { runs: runs.to_vec(), ..Block::new(kind) }
     }
 
     #[test]

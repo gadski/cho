@@ -2,7 +2,7 @@
 //!
 //! It is a file of its own beside the library, so the reader works the same without it.
 
-use crate::claude::lock;
+use crate::provider::lock;
 use anyhow::{Context, Result};
 use cho_core::{store::Moves, Pos};
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -40,7 +40,7 @@ CREATE INDEX messages_book ON messages(book, chat, id);
 CREATE TABLE chats (
     book TEXT PRIMARY KEY,
     chat INTEGER NOT NULL DEFAULT 1,
-    session TEXT,                   -- Claude Code's id, only a cache of the messages above
+    session TEXT,                   -- the id with Claude, only a cache of the messages above
     sent TEXT NOT NULL DEFAULT '[]',        -- JSON: text ranges the session has
     highlights TEXT NOT NULL DEFAULT '[]'   -- JSON: ids of highlights the session has
 );
@@ -93,7 +93,7 @@ pub struct Message {
     pub spoiler: Option<String>,
 }
 
-/// What the current Claude Code session of a book has been told.
+/// What the current conversation with Claude of a book has been told.
 #[derive(Debug, Clone, Default)]
 pub struct Chat {
     pub chat: i64,

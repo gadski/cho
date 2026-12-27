@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
+  import { onMount, setContext, untrack } from 'svelte';
   import { api, openUrl, type Book, type Highlight, type Hit, type OpenBook, type Pos } from './lib/api';
   import type { Span } from './lib/anchors';
   import { assist, type Follow, type Moment, type Page, type Part, type Quote, type Range, type Settings } from './lib/assist';
@@ -12,6 +12,7 @@
   import { EpubView } from './lib/epub-view';
   import Answer, { type Card } from './Answer.svelte';
   import ChapterEnd from './ChapterEnd.svelte';
+  import CheckPdf, { type CheckState } from './CheckPdf.svelte';
   import Chat from './Chat.svelte';
   import Icon from './Icon.svelte';
   import Panda, { PANDA_RATIO, type Mood } from './Panda.svelte';
@@ -53,6 +54,12 @@
   let cardTall = $state(0);
   let cardThinking = $state(false);
   let chat = $state(false);
+  /** The chat panel shows the settings. */
+  let options = $state(false);
+  setContext('connect', () => {
+    card = null;
+    chat = options = true;
+  });
   let quote = $state.raw<Quote | null>(null);
   let following = $state.raw<Follow | null>(null);
   let moment = $state.raw<{ part: number; moment: Moment; box: Box } | null>(null);
@@ -63,6 +70,8 @@
 
   /** The original pages of a PDF are on screen, not its text as a book. */
   let printed = $state(false);
+  let check = $state<CheckState>('none');
+  let checking = $state('');
   const marked = $derived(highlights.find((h) => h.id === active?.id));
   const chapter = $derived.by(() => {
     if (!open || !place) return null;
@@ -137,6 +146,29 @@
     void api.setSetting(`printed:${id}`, asPrinted).catch(console.error);
     view = await makeView({ ...open, highlights });
     await view.goTo(at);
+  }
+
+  /** Shows pages that Claude has repaired. The place on screen moves along with the text. */
+  async function showRepaired(count: number) {
+    // Not under a selection, a note or an open answer.
+    while (selected || active || card) await new Promise((r) => setTimeout(r, 1000));
+    if (!open || !view || !place) return;
+    flushReading();
+    await api.setPosition(id, { section: place.section, offset: place.start });
+    const book = await api.open(id);
+    const old = view;
+    view = null;
+    place = moment = null;
+    back = [];
+    hits = null;
+    old.destroy();
+    open = book;
+    highlights = book.highlights;
+    parts = await api.parts(id);
+    view = await makeView(book);
+    await view.goTo(book.position ?? { section: 0, offset: 0 });
+    void talk.load(page()).catch(console.error);
+    toast.show(count === 1 ? 'Claude corrected a page' : `Claude corrected ${count} pages`);
   }
 
   async function makeView(book: OpenBook): Promise<BookView> {
@@ -266,6 +298,7 @@
 
   function toggleChat() {
     chat = !chat;
+    options = false;
     card = null;
     moment = null;
   }
@@ -515,6 +548,7 @@
   <footer class="mute">
     <span class="where">{chapter?.title ?? open?.book.title ?? ''}</span>
     <span class="left">{printed && place ? `Page ${place.page} of ${place.pages}` : (progress?.left ?? '')}</span>
+    {#if checking}<span class="left">{checking}</span>{/if}
     <span class="space"></span>
     {#if end && !end.open}<button class="btn" onclick={() => (end!.open = true)}>{ended.has(end.part) ? 'Back to the main points and quiz' : 'Main points and quiz of the last chapter'}</button>{/if}
     <button class="btn" onclick={() => view?.next()}>Next page<Icon name="right" /></button>
@@ -578,7 +612,14 @@
         {/each}
       </div>
     {/if}
+    {#if check === 'waiting'}
+      <button class="btn" onclick={() => { panel = null; check = 'offer'; }}>Check doubtful pages with Claude…</button>
+    {/if}
   </div>
+{/if}
+
+{#if open?.book.reflowed && settings && !status}
+  <CheckPdf {id} bind:stage={check} bind:progress={checking} repaired={(n) => showRepaired(n).catch(failed)} />
 {/if}
 
 {#if card}
@@ -619,7 +660,7 @@
 {/if}
 
 {#if chat && settings && place}
-  <Chat {talk} page={{ section: place.section, start: place.start, end: place.end }} {settings} bind:quote change={(c) => void changeSettings(c).catch(failed)}
+  <Chat {talk} page={{ section: place.section, start: place.start, end: place.end }} {settings} bind:quote bind:options change={(c) => changeSettings(c).catch(failed)}
     close={toggleChat} show={(q) => jump({ section: q.section, offset: q.start }, q)}
     markRead={async () => { if (place) await api.markRead(id, { section: place.section, offset: place.end }); }} />
 {/if}

@@ -74,6 +74,8 @@ export const api = {
   /** Hyphens that only broke a word at a line end are soft in the text. */
   pdfPage: (book: string, page: number) => call<PdfPage>('pdf.page', { book, page }),
   pdfWhere: (book: string, pos: Pos) => call<[number, number] | null>('pdf.where', { book, ...pos }),
+  /** Pages the quick reading was unsure about and Claude has not looked at. */
+  pdfDoubts: (book: string) => call<{ pages: number[]; total: number }>('pdf.doubts', { book }),
   addPdfImage: (book: string, name: string, data: string) => call<null>('pdf.image', { book, name, data }),
   indexPdf: (book: string, index: PdfIndex) => call<null>('pdf.index', { book, ...index }),
   setPosition: (book: string, pos: Pos) => call<null>('reading.position', { book, ...pos }),

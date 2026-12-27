@@ -28,6 +28,9 @@ pub fn call(core: &Core, method: &str, p: Value) -> Result<Value> {
         "book.open" => {
             let id = book()?;
             core.touch(&id)?;
+            if let Err(e) = core.apply_pdf_checks(&id) {
+                eprintln!("Repaired pages could not be put into the book: {e:?}"); // It opens without them.
+            }
             json!({
                 "book": core.book(&id)?,
                 "sections": core.sections(&id)?,
@@ -60,6 +63,7 @@ pub fn call(core: &Core, method: &str, p: Value) -> Result<Value> {
             let pos = Pos { section: arg(&p, "section")?, offset: arg(&p, "offset")? };
             json!(core.pdf_where(&book()?, pos)?)
         }
+        "pdf.doubts" => json!({ "pages": core.pdf_doubts(&book()?)?, "total": core.pdf_length(&book()?)? }),
         "pdf.image" => json!(core.add_pdf_image(&book()?, &arg::<String>(&p, "name")?, &base64_arg(&p, "data")?.context("No data")?)?),
         "pdf.index" => {
             let input: PdfInput = serde_json::from_value(p.clone()).context("Bad PDF text")?;

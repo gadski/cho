@@ -273,7 +273,18 @@ CREATE TABLE pdf_sections (         -- only for PDFs that read as a book
     map TEXT NOT NULL,              -- JSON: layout::Piece as [offset, page, at, len]
     PRIMARY KEY (book, idx)
 ) WITHOUT ROWID;
-PRAGMA user_version = 2;
+";
+
+/// Added in version 3 of the library.
+const CHECK_SCHEMA: &str = "
+CREATE TABLE pdf_checks (           -- doubtful pages that the assistant has looked at
+    id INTEGER PRIMARY KEY,
+    book TEXT NOT NULL REFERENCES books(id),
+    page INTEGER NOT NULL,
+    blocks TEXT,                    -- JSON: layout::Block, or null if nothing had to change
+    applied INTEGER NOT NULL DEFAULT 0
+);
+PRAGMA user_version = 3;
 ";
 
 /// Where a range of the old text is in the new one, in as many pieces as it takes.
@@ -306,9 +317,10 @@ impl Core {
         db.pragma_update(None, "foreign_keys", true)?;
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
         match version {
-            0 => db.execute_batch(&format!("BEGIN;{SCHEMA}{PDF_SCHEMA}COMMIT;"))?,
-            1 => db.execute_batch(&format!("BEGIN;{PDF_SCHEMA}COMMIT;"))?,
-            2 => {}
+            0 => db.execute_batch(&format!("BEGIN;{SCHEMA}{PDF_SCHEMA}{CHECK_SCHEMA}COMMIT;"))?,
+            1 => db.execute_batch(&format!("BEGIN;{PDF_SCHEMA}{CHECK_SCHEMA}COMMIT;"))?,
+            2 => db.execute_batch(&format!("BEGIN;{CHECK_SCHEMA}COMMIT;"))?,
+            3 => {}
             _ => bail!("This library was made by a newer version of cho"),
         }
         Ok(Core { db: Mutex::new(db), dir: dir.to_path_buf(), base: base.to_string(), on_moved: OnceLock::new() })
@@ -483,10 +495,20 @@ impl Core {
 
     fn store_pdf(&self, id: &str, pages: Vec<String>, words: &text::Words, toc: Vec<TocInput>, layout: Option<LayoutInput>) -> Result<()> {
         let layout = layout.filter(|l| !l.blocks.is_empty());
-        let built = layout.as_ref().map(|l| {
+        // The same letters are on the same pages, whatever the book looked like before.
+        let old_pages = self.pdf_pages(id)?;
+        let plain = |s: &str| s.replace([text::BREAK, text::KEEP, '\u{2010}'], "-");
+        let same = old_pages.len() == pages.len() && old_pages.iter().zip(&pages).all(|(a, b)| plain(a) == plain(b));
+        let mut blocks = layout.as_ref().map(|l| l.blocks.clone()).unwrap_or_default();
+        if same {
+            for fix in self.pdf_fixes(id)? {
+                layout::replace(&mut blocks, &fix, &pages);
+            }
+        }
+        let built = layout.as_ref().map(|_| {
             let entries: Vec<TocEntry> =
                 toc.iter().map(|t| TocEntry { depth: t.depth, title: t.title.clone(), page: t.section, offset: t.offset }).collect();
-            layout::build(&pages, words, &l.blocks, &entries, &format!("{}/{id}/__img", self.base))
+            layout::build(&pages, words, &blocks, &entries, &format!("{}/{id}/__img", self.base))
         });
         let index = match &built {
             Some(b) => Index {
@@ -507,10 +529,6 @@ impl Core {
                 toc: toc.iter().map(|t| (t.depth, t.title.clone(), Pos { section: t.section, offset: t.offset })).collect(),
             },
         };
-        // The same letters are on the same pages, whatever the book looked like before.
-        let old_pages = self.pdf_pages(id)?;
-        let plain = |s: &str| s.replace([text::BREAK, text::KEEP, '\u{2010}'], "-");
-        let same = old_pages.len() == pages.len() && old_pages.iter().zip(&pages).all(|(a, b)| plain(a) == plain(b));
         let old = same.then(|| self.places(id)).transpose()?;
         let new = built.as_ref().map_or_else(|| Places::same(&pages), |b| Places::new(b.map.clone()));
         let move_ranges = old.map(|old| move |range| old.moved(&new, range));
@@ -521,6 +539,8 @@ impl Core {
             for (i, text) in pages.iter().enumerate() {
                 tx.execute("INSERT INTO pdf_pages VALUES (?1, ?2, ?3)", params![id, i, text])?;
             }
+            let checks = if same { "UPDATE pdf_checks SET applied = 1 WHERE book = ?1" } else { "DELETE FROM pdf_checks WHERE book = ?1" };
+            tx.execute(checks, [id])?;
             let (Some(layout), Some(built)) = (&layout, &built) else { return Ok(()) };
             tx.execute(
                 "INSERT INTO pdf_layouts VALUES (?1, ?2, ?3, ?4)",
@@ -532,6 +552,80 @@ impl Core {
             }
             Ok(())
         })
+    }
+
+    /// Repairs by the assistant, oldest first.
+    fn pdf_fixes(&self, id: &str) -> Result<Vec<Vec<Block>>> {
+        let fixes: Vec<String> = self
+            .db()
+            .prepare("SELECT blocks FROM pdf_checks WHERE book = ?1 AND blocks IS NOT NULL ORDER BY id")?
+            .query_map([id], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        fixes.iter().map(|f| Ok(serde_json::from_str(f)?)).collect()
+    }
+
+    /// The blocks of a PDF with every repair in them, and the text they point into.
+    pub fn pdf_blocks(&self, id: &str) -> Result<(Vec<String>, Vec<Block>)> {
+        let pages = self.pdf_pages(id)?;
+        let json: String = self.db().query_row("SELECT blocks FROM pdf_layouts WHERE book = ?1", [id], |r| r.get(0))?;
+        let mut blocks: Vec<Block> = serde_json::from_str(&json)?;
+        for fix in self.pdf_fixes(id)? {
+            layout::replace(&mut blocks, &fix, &pages);
+        }
+        Ok((pages, blocks))
+    }
+
+    /// Pages the quick reading was unsure about in a way that better blocks can repair, and that
+    /// nobody has looked at yet. Drawings and formulas are shown as printed, so they are fine.
+    pub fn pdf_doubts(&self, id: &str) -> Result<Vec<usize>> {
+        let db = self.db();
+        let json: Option<String> = db.query_row("SELECT doubts FROM pdf_layouts WHERE book = ?1", [id], |r| r.get(0)).optional()?;
+        let doubts: Vec<Doubt> = json.map(|j| serde_json::from_str(&j)).transpose()?.unwrap_or_default();
+        let done: Vec<usize> =
+            db.prepare("SELECT page FROM pdf_checks WHERE book = ?1")?.query_map([id], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        let mut pages: Vec<usize> =
+            doubts.into_iter().filter(|d| matches!(d.why.as_str(), "table" | "columns" | "order")).map(|d| d.page).collect();
+        pages.sort_unstable();
+        pages.dedup();
+        pages.retain(|p| !done.contains(p));
+        Ok(pages)
+    }
+
+    /// How many printed pages a PDF has.
+    pub fn pdf_length(&self, id: &str) -> Result<usize> {
+        Ok(self.db().query_row("SELECT COUNT(*) FROM pdf_pages WHERE book = ?1", [id], |r| r.get(0))?)
+    }
+
+    /// Keeps what the assistant found for a doubtful page. It shows from the next opening on, so
+    /// the text never changes under the reader. Blocks that do not have exactly the words of the
+    /// blocks they replace are refused.
+    pub fn add_pdf_check(&self, id: &str, page: usize, blocks: Option<&[Block]>) -> Result<()> {
+        if let Some(new) = blocks {
+            let (pages, mut old) = self.pdf_blocks(id)?;
+            if !layout::replace(&mut old, new, &pages) {
+                bail!("The repaired page does not have the same words");
+            }
+        }
+        self.db().execute(
+            "INSERT INTO pdf_checks (book, page, blocks, applied) VALUES (?1, ?2, ?3, ?3 IS NULL)",
+            params![id, page, blocks.map(serde_json::to_string).transpose()?],
+        )?;
+        Ok(())
+    }
+
+    /// Puts waiting repairs into the book. Called before a book is opened.
+    pub fn apply_pdf_checks(&self, id: &str) -> Result<()> {
+        let waiting: bool = self.db().query_row("SELECT EXISTS (SELECT 1 FROM pdf_checks WHERE book = ?1 AND NOT applied)", [id], |r| r.get(0))?;
+        if !waiting {
+            return Ok(());
+        }
+        let (blocks, toc, doubts): (String, String, String) = self
+            .db()
+            .query_row("SELECT blocks, toc, doubts FROM pdf_layouts WHERE book = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        let layout = LayoutInput { blocks: serde_json::from_str(&blocks)?, doubts: serde_json::from_str(&doubts)? };
+        let pages = self.pdf_pages(id)?;
+        let words = text::Words::count(&pages);
+        self.store_pdf(id, pages, &words, serde_json::from_str(&toc)?, Some(layout))
     }
 
     /// The text of the printed pages. Older libraries kept it as the sections of the book.

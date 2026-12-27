@@ -1,6 +1,7 @@
 //! Main points, quiz and the charm's comments, prepared once for each chapter.
 
-use crate::claude::{lock, AiError, Result, Spec, Stop};
+use crate::claude::Stop;
+use crate::provider::{lock, AiError, Keep, Result, Spec};
 use crate::prompts::{self, esc, PREP_VERSION};
 use crate::reading::Page;
 use crate::store::Point;
@@ -239,9 +240,9 @@ impl Assistant {
             if talk.as_mut().is_none_or(|t| !t.alive()) {
                 let model = self.settings()?.model;
                 let schema = prompts::debate_schema();
-                *talk = Some(self.claude.open(&Spec {
+                *talk = Some(self.connect(&Spec {
                     model: &model, effort: "low", system: prompts::DEBATE,
-                    schema: Some(&schema), resume: None, fork: false, persist: false,
+                    schema: Some(&schema), resume: None, fork: false, keep: Keep::Open,
                 })?);
                 m.push_str(&self.chapter_text(book, &part)?);
                 let said: Vec<String> = said.iter().map(|s| format!("{}: {}", esc(&s.who), esc(&s.text))).collect();

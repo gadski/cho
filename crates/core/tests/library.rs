@@ -177,11 +177,27 @@ fn turns_pdf_pages_into_chapters_without_losing_places() {
     assert_eq!(printed.places.len(), 2);
     assert_eq!(printed.places[0].text, "the page.");
 
+    // A repair waits until the book is opened again, and has to have the same words.
+    assert_eq!(core.pdf_doubts(&id).unwrap(), [1]);
+    let (_, blocks) = core.pdf_blocks(&id).unwrap();
+    let mut item = blocks[3].clone();
+    item.kind = cho_core::layout::BlockKind::Item;
+    let mut short = item.clone();
+    short.runs[0].2 -= 1;
+    assert!(core.add_pdf_check(&id, 1, Some(&[short])).is_err());
+    core.add_pdf_check(&id, 1, Some(&[item])).unwrap();
+    assert!(core.pdf_doubts(&id).unwrap().is_empty());
+    assert!(!core.section_html(&id, 1).unwrap().body.contains("class=\"item\""));
+    core.apply_pdf_checks(&id).unwrap();
+    assert!(core.section_html(&id, 1).unwrap().body.contains("class=\"item\""));
+    check(2);
+
     // Read again, this time without a layout, and once more with one.
     index(serde_json::Value::Null);
     assert_eq!(core.highlight(&h.id).unwrap().text, "first chapter");
     index(first);
     check(2);
+    assert!(core.section_html(&id, 1).unwrap().body.contains("class=\"item\""), "the repair is kept");
 
     core.add_pdf_image(&id, "1-0.png", b"png").unwrap();
     assert_eq!(core.resource(&format!("/{id}/__img/1-0.png")).unwrap().0, b"png");

@@ -3,79 +3,21 @@
 //! The app never touches the login. It gives the process an empty folder, no tools and none of
 //! the reader's Claude Code settings, so it can only answer.
 
-use serde::Serialize;
+use crate::provider::{lock, AiError, Done, Keep, Result, Spec, SILENCE};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// The first version that knows the models below.
 const MIN_VERSION: [u32; 3] = [2, 1, 354];
-/// A turn with no sign of life for this long is given up.
-const SILENCE: Duration = Duration::from_secs(120);
 /// How long an interrupted turn may take to end by itself.
 const STOP_GRACE: Duration = Duration::from_secs(5);
 const CHECK_KEPT: Duration = Duration::from_secs(600);
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum AiError {
-    NotInstalled,
-    OldVersion { found: String },
-    SignedOut,
-    #[serde(rename_all = "camelCase")]
-    Limit { resets_at: Option<i64> },
-    Offline,
-    /// The process went away in the middle. The caller may start it once more.
-    Ended { message: String },
-    Other { message: String },
-}
-
-impl AiError {
-    pub fn other(message: impl Into<String>) -> Self {
-        AiError::Other { message: message.into() }
-    }
-}
-
-impl From<anyhow::Error> for AiError {
-    fn from(e: anyhow::Error) -> Self {
-        AiError::other(format!("{e:#}"))
-    }
-}
-
-pub type Result<T> = std::result::Result<T, AiError>;
-
-pub struct Spec<'a> {
-    pub model: &'a str,
-    pub effort: &'a str,
-    pub system: &'a str,
-    pub schema: Option<&'a Value>,
-    /// Claude Code's own id of an earlier conversation.
-    pub resume: Option<&'a str>,
-    /// Continue in a copy, and leave the resumed conversation as it was.
-    pub fork: bool,
-    /// Whether Claude Code keeps the conversation on disk, so it can be resumed.
-    pub persist: bool,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct Done {
-    pub text: String,
-    pub json: Option<Value>,
-    pub session: Option<String>,
-    /// Size of the conversation so far.
-    pub tokens: u64,
-    /// The reader pressed stop. Not an error.
-    pub stopped: bool,
-}
-
-pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
 
 pub struct Claude {
     dir: PathBuf,
@@ -155,7 +97,7 @@ impl Claude {
         if spec.fork {
             c.arg("--fork-session");
         }
-        if !spec.persist {
+        if spec.keep != Keep::Resumable {
             c.arg("--no-session-persistence");
         }
         c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -266,10 +208,7 @@ impl Talk {
         matches!(self.child.try_wait(), Ok(None))
     }
 
-    /// Sends a message and waits for the whole answer, handing over text as it arrives.
-    /// `text` must start with a tag, because a leading `/` would be a Claude Code command.
     pub fn turn(&mut self, text: &str, stop: &Stop, on: &mut dyn FnMut(&str)) -> Result<Done> {
-        debug_assert!(text.starts_with('<'));
         self.used = Instant::now();
         self.turns += 1;
         let line = json!({ "type": "user", "message": { "role": "user", "content": text } });
@@ -365,7 +304,7 @@ fn finish(v: &Value, said: String, stopping: bool, blocked: Option<Option<i64>>)
     }
     let json = Some(&v["structured_output"]).filter(|j| !j.is_null()).cloned();
     if v["stop_reason"] == "refusal" || (text.is_empty() && json.is_none() && !stopping) {
-        return Err(AiError::other("The model gave no answer to this. Try asking in another way."));
+        return Err(AiError::no_answer());
     }
     Ok(Done { text, json, session, tokens, stopped: false })
 }

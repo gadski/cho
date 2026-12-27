@@ -55,6 +55,17 @@ Scans have no layout and keep one section per page.
 When a PDF is read again, `replace_index` moves highlights, the position and read ranges through
 the pages: old book, page, new book. `Core::on_moved` lets the assistant do the same for its places.
 
+**Claude can check doubtful pages**, once the reader agrees (`ui/src/CheckPdf.svelte`, setting
+`check:<book>`). `crates/ai/src/repair.rs` sends the blocks around the doubt with every word numbered,
+and a sketch of where the words stand. The answer only says which numbers belong together. It is
+refused unless it uses every word once, and `layout::replace` checks that again. Repairs are kept in
+`pdf_checks` apart from the quick reading, wait there until the book is opened again, and are put
+back after a new quick reading if the page text is the same.
+
+Known limits: formulas inside a sentence are text and can lose signs (those on their own lines are
+pictures); a table that the quick reading did not notice raises no doubt, so nobody checks it;
+scans have no text at all.
+
 A PDF stores printed lines, so words are cut at line ends. The core marks each such hyphen without
 changing the length of the text: a soft hyphen if it only broke the word, U+2011 if it belongs to it.
 `join_lines` puts the words together. Everything meant for reading has been through it.
@@ -93,10 +104,14 @@ as `POST /api/assist/<method>`. The interface side starts in `ui/src/lib/assist.
 | File | What it does |
 | --- | --- |
 | `claude.rs` | Finds, checks and runs Claude Code (`claude -p`, no tools, a cleared environment). All errors have a `kind`. |
+| `provider.rs` | What both ways to Claude share: the errors, a request (`Spec`), a running conversation (`Talk`). |
+| `api.rs` | The Claude API with the reader's own key, over plain HTTP. Conversations are kept in memory. |
+| `keys.rs` | The API key, in the macOS Keychain. |
 | `prompts.rs` | Every prompt and answer schema. Raise `PREP_VERSION` when prepared chapters should be made again. |
 | `reading.rs` | What the reader has seen, and search in the rest. |
 | `chat.rs` | The conversation about a book, and answers from further ahead. |
 | `chapters.rs` | Main points, quiz and the charm's comments, prepared once 10% of a chapter is read. |
+| `repair.rs` | Checks of doubtful PDF pages. |
 | `store.rs` | `assistant.db`, beside `cho.db`. |
 
 Rules that are easy to break:
@@ -109,8 +124,13 @@ Rules that are easy to break:
 - A book without contents gets questions but no main points or quiz, because its parts are cut at arbitrary places.
 - A PDF scrolls, so its chapter end does not take over the page. The footer offers it once the next chapter begins.
 - The charm speaks at most twice a chapter, once if its comments go unopened (`chapters.rs`, `ui/src/lib/charm.ts`).
+- The API key goes in through `key.set` and never comes back out. Only its last four characters do. Never log it.
+- The API refuses a conversation whose past was changed, so `api::Talk` only adds to it.
+- Changing the provider or the model starts new conversations. The chat's messages are ours, so it goes on.
 
-`cargo test -p cho-ai` runs it against a stand-in for Claude Code, `crates/ai/tests/claude.py`.
+`cargo test -p cho-ai` runs it against stand-ins for Claude Code (`crates/ai/tests/claude.py`) and for the API
+(`crates/ai/tests/api.rs`). `CHO_API_URL=http://127.0.0.1:<port>` points the app at a stand-in; other
+addresses are ignored.
 The app is not sandboxed, because running Claude Code needs that.
 
 ## Security
