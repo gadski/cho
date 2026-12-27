@@ -2,7 +2,7 @@
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import type { PageViewport, PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
-import { linkedContents, pageLinks, pageText, paragraphs, resolveDest, type ContentsPage, type TextContent } from './pdf-text';
+import { linkedContents, pageLinks, pageText, paragraphs, resolveDest, sketch, type ContentsPage, type TextContent } from './pdf-text';
 import { readArt } from './pdf-art';
 import { readable, readLayout, type Figure, type PageInput, type Rect } from './pdf-layout';
 import { PageMap, TextMap, type Span } from './anchors';
@@ -539,4 +539,16 @@ export class PdfView implements BookView {
 /** Stores the text of a PDF if the core does not have it yet. */
 export async function ensureIndexed(book: Book, progress: (done: number) => void): Promise<void> {
   if (!book.indexed) await api.indexPdf(book.id, await readPdf(book.id, progress));
+}
+
+/** How the words stand on some pages, for the assistant. */
+export async function sketchPages(book: string, pages: number[]): Promise<Record<number, string>> {
+  const pdf = await load(book);
+  try {
+    const out: Record<number, string> = {};
+    for (const p of pages) out[p] = sketch(await (await pdf.getPage(p + 1)).getTextContent());
+    return out;
+  } finally {
+    await pdf.loadingTask.destroy();
+  }
 }

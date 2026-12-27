@@ -55,6 +55,17 @@ Scans have no layout and keep one section per page.
 When a PDF is read again, `replace_index` moves highlights, the position and read ranges through
 the pages: old book, page, new book. `Core::on_moved` lets the assistant do the same for its places.
 
+**Claude can check doubtful pages**, once the reader agrees (`ui/src/CheckPdf.svelte`, setting
+`check:<book>`). `crates/ai/src/repair.rs` sends the blocks around the doubt with every word numbered,
+and a sketch of where the words stand. The answer only says which numbers belong together. It is
+refused unless it uses every word once, and `layout::replace` checks that again. Repairs are kept in
+`pdf_checks` apart from the quick reading, wait there until the book is opened again, and are put
+back after a new quick reading if the page text is the same.
+
+Known limits: formulas inside a sentence are text and can lose signs (those on their own lines are
+pictures); a table that the quick reading did not notice raises no doubt, so nobody checks it;
+scans have no text at all.
+
 A PDF stores printed lines, so words are cut at line ends. The core marks each such hyphen without
 changing the length of the text: a soft hyphen if it only broke the word, U+2011 if it belongs to it.
 `join_lines` puts the words together. Everything meant for reading has been through it.
@@ -97,6 +108,7 @@ as `POST /api/assist/<method>`. The interface side starts in `ui/src/lib/assist.
 | `reading.rs` | What the reader has seen, and search in the rest. |
 | `chat.rs` | The conversation about a book, and answers from further ahead. |
 | `chapters.rs` | Main points, quiz and the charm's comments, prepared once 10% of a chapter is read. |
+| `repair.rs` | Checks of doubtful PDF pages. |
 | `store.rs` | `assistant.db`, beside `cho.db`. |
 
 Rules that are easy to break:

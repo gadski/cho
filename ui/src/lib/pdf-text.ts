@@ -129,3 +129,22 @@ export async function linkedContents(
   for (const x of entries.map((e) => e.x).sort((a, b) => a - b)) if (!levels.length || x > levels.at(-1)! + 4) levels.push(x);
   return entries.map(({ title, x, to }) => ({ depth: levels.findLastIndex((l) => l <= x), title, ...to }));
 }
+
+/** Draws the words of a page with spaces where they stand in print, to show rows and columns. */
+export function sketch(content: TextContent): string {
+  const bits = content.items.flatMap((i) => ('str' in i && i.str.trim() ? [{ text: i.str.trimEnd(), x: i.transform[4], y: i.transform[5], width: i.width, size: i.height || 10 }] : []));
+  if (!bits.length) return '';
+  const widths = bits.map((b) => b.width / b.text.length).filter((w) => w > 0).sort((a, b) => a - b);
+  const letter = widths[Math.floor(widths.length / 2)] || 5;
+  const left = Math.min(...bits.map((b) => b.x));
+  const rows: (typeof bits)[] = [];
+  for (const b of bits.sort((a, c) => c.y - a.y)) {
+    const row = rows.at(-1);
+    if (row && row[0].y - b.y < b.size * 0.45) row.push(b);
+    else rows.push([b]);
+  }
+  return rows.map((row) => row.sort((a, b) => a.x - b.x).reduce((line, b) => {
+    const at = Math.min(240, Math.round((b.x - left) / letter));
+    return line.padEnd(Math.max(at, line && !/^\s/.test(b.text) ? line.length + (at > line.length + 1 ? 1 : 0) : 0)) + b.text;
+  }, '')).join('\n');
+}

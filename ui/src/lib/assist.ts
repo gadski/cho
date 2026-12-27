@@ -106,6 +106,9 @@ export const assist = {
   recordAnswer: (at: At, question: string, answer: string, verdict: Verdict) =>
     call<null>('quiz.record', { ...at, question, answer, verdict }),
   grade: (at: At, answer: string) => call<{ verdict: Verdict; feedback: string }>('quiz.grade', { ...at, answer }),
+  /** Looks at a page of a PDF. `sketches` show how the words stand on it and the pages beside it. */
+  checkPage: (book: string, page: number, sketches: Record<number, string>, job: string) =>
+    call<'repaired' | 'same'>('pdf.check', { book, page, sketches, job }),
   momentShown: (at: At, index: number, opened: boolean) => call<null>('moment.shown', { ...at, index, opened }),
 };
 

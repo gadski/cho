@@ -8,6 +8,7 @@ mod chat;
 pub mod claude;
 mod prompts;
 mod reading;
+mod repair;
 mod store;
 
 pub use claude::AiError;
@@ -179,6 +180,7 @@ impl Assistant {
                 self.store.save_quiz_answer(&book()?, &self.part(&book()?, arg(p, "part")?)?.text_hash, &question, &answer, &verdict)?;
                 Value::Null
             }
+            "pdf.check" => json!(self.check_page(&book()?, arg(p, "page")?, &arg::<HashMap<usize, String>>(p, "sketches")?, stop)?),
             "quiz.grade" => self.grade(&book()?, arg(p, "part")?, &arg::<String>(p, "answer")?, stop)?,
             "moment.shown" => {
                 self.store.moment_shown(&book()?, &self.part(&book()?, arg(p, "part")?)?.text_hash, arg(p, "index")?, arg(p, "opened")?)?;
