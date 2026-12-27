@@ -7,7 +7,7 @@ import { readArt } from './pdf-art';
 import { readable, readLayout, type Figure, type PageInput, type Rect } from './pdf-layout';
 import { PageMap, TextMap, type Span } from './anchors';
 import { api, BOOK_URL, type Book, type Highlight, type OpenBook, type PdfIndex, type Pos } from './api';
-import { MARGIN, placeColumn, THEMES, type Theme } from './design';
+import { EDGE, MARGIN, placeColumn, THEMES, type Theme } from './design';
 import { Pointer } from './pointer';
 import { boxOf, flash, paint, type BookView, type Layer, type Shown, type Spot, type ViewEvents } from './view';
 
@@ -367,7 +367,7 @@ export class PdfView implements BookView {
   private fit() {
     const room = this.host.clientWidth;
     // Shrink the page a little rather than lose the margin next to it.
-    const base = room - MARGIN >= 560 ? Math.min(PAGE_WIDTH, room - MARGIN - 80) : room - 48;
+    const base = room - MARGIN >= 560 ? Math.min(PAGE_WIDTH, room - MARGIN - 80) : room - 2 * EDGE;
     this.width = Math.round(base * this.style.zoom);
     const place = placeColumn(room, this.width);
     this.left = Math.max(24, place.margin ? place.left : Math.floor((room - this.width) / 2));
@@ -467,6 +467,8 @@ export class PdfView implements BookView {
       {
         section: here.section, start, end: here.end, rest: spots.filter((_, i) => i !== first),
         page: page.index + 1, pages: this.pages.length,
+        first: this.scroller.scrollTop < 2,
+        last: this.scroller.scrollTop + this.scroller.clientHeight > this.scroller.scrollHeight - 2,
         margin: this.margin === null ? null : this.host.getBoundingClientRect().left + this.margin,
       },
       moved,
@@ -496,6 +498,7 @@ export class PdfView implements BookView {
 
   next() { if (!this.events.forward()) this.scroller.scrollBy({ top: this.scroller.clientHeight * 0.9, behavior: 'smooth' }); }
   prev() { this.scroller.scrollBy({ top: -this.scroller.clientHeight * 0.9, behavior: 'smooth' }); }
+  wheel(e: WheelEvent) { this.scroller.scrollBy(e.deltaX, e.deltaY); }
 
   setHighlights(all: Highlight[]) {
     this.highlights = all;

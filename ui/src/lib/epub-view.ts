@@ -28,7 +28,7 @@ export class EpubView implements BookView {
   private anchor = 0;
   private load = 0;
   private cache = new Map<number, Promise<Section>>();
-  private wheel = { sum: 0, last: 0, locked: false };
+  private swipe = { sum: 0, last: 0, locked: false };
   private resizer: ResizeObserver;
 
   constructor(
@@ -166,7 +166,8 @@ export class EpubView implements BookView {
     this.settle(target);
     frame.style.visibility = '';
     old?.frame.remove();
-    frame.contentWindow!.focus();
+    // Someone who turns pages with a focused arrow keeps it.
+    if (!document.querySelector('.turn:focus-visible')) frame.contentWindow!.focus();
     for (const near of [section + 1, section - 1]) {
       if (near >= 0 && near < this.book.sections.length) this.fetch(near).catch(() => {});
     }
@@ -271,7 +272,11 @@ ${this.style.theme === 'dark' ? '#cho-flow img.ink { filter: invert(.86) hue-rot
     c.flow.style.transform = `translateX(${-page * this.pitch}px)`;
     const margin = this.margin === null ? null : this.host.getBoundingClientRect().left + this.margin;
     this.events.place(
-      { section: c.section, start: this.startOf(page), end: this.startOf(page + 1), page: page + 1, pages: this.pages, margin },
+      {
+        section: c.section, start: this.startOf(page), end: this.startOf(page + 1), page: page + 1, pages: this.pages, margin,
+        first: c.section === 0 && page === 0,
+        last: c.section === this.book.sections.length - 1 && page === this.pages - 1,
+      },
       moved,
     );
   }
@@ -286,19 +291,19 @@ ${this.style.theme === 'dark' ? '#cho-flow img.ink { filter: invert(.86) hue-rot
     // Dragging a selection past the edge must not scroll the page out of place.
     win.addEventListener('scroll', () => win.scrollTo(0, 0));
     doc.addEventListener('keydown', (e) => this.events.key(e));
-    doc.addEventListener('wheel', (e) => this.onWheel(e), { passive: true });
+    doc.addEventListener('wheel', (e) => this.wheel(e), { passive: true });
   }
 
   /** One swipe or wheel notch turns one page, however long its momentum lasts. */
-  private onWheel(e: WheelEvent) {
+  wheel(e: WheelEvent) {
     const now = performance.now();
-    if (now - this.wheel.last > 160) this.wheel = { sum: 0, last: now, locked: false };
-    this.wheel.last = now;
-    if (this.wheel.locked) return;
-    this.wheel.sum += Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-    if (Math.abs(this.wheel.sum) < 40) return;
-    this.wheel.locked = true;
-    if (this.wheel.sum > 0) this.next();
+    if (now - this.swipe.last > 160) this.swipe = { sum: 0, last: now, locked: false };
+    this.swipe.last = now;
+    if (this.swipe.locked) return;
+    this.swipe.sum += Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    if (Math.abs(this.swipe.sum) < 40) return;
+    this.swipe.locked = true;
+    if (this.swipe.sum > 0) this.next();
     else this.prev();
   }
 }
