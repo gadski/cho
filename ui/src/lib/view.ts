@@ -64,16 +64,29 @@ export interface Layer { map: Places; section: number }
 
 type HighlightWindow = Window & typeof globalThis;
 
+/**
+ * Shows ranges under one name. The registered highlight is emptied and filled again, never replaced
+ * or deleted: WebKit then leaves the old colour on screen until something else redraws the text.
+ */
+function show(w: HighlightWindow, name: string, ranges: Range[], priority = 0) {
+  let shown = w.CSS.highlights.get(name);
+  if (!shown) {
+    shown = new w.Highlight();
+    shown.priority = priority;
+    w.CSS.highlights.set(name, shown);
+  }
+  shown.clear();
+  for (const range of ranges) shown.add(range);
+}
+
 /** Paints with the CSS Custom Highlight API, which leaves the DOM and its offsets untouched. */
 export function paint(win: Window, layers: Layer[], all: Highlight[], asked: Spot | null) {
   const w = win as HighlightWindow;
   const find = (spots: Spot[]) => layers
     .flatMap(({ map, section }) => spots.filter((s) => s.section === section).map((s) => map.range(s)))
     .filter((r) => r !== null);
-  w.CSS.highlights.set('cho-ask', new w.Highlight(...find(asked ? [asked] : [])));
-  const marks = new w.Highlight(...find(all));
-  marks.priority = 1; // A saved sentence stays yellow while cho talks about it.
-  w.CSS.highlights.set('cho-mark', marks);
+  show(w, 'cho-ask', find(asked ? [asked] : []));
+  show(w, 'cho-mark', find(all), 1); // A saved sentence stays yellow while cho talks about it.
 }
 
 /** The box around a range, moved by where its document sits in the window. */
@@ -88,13 +101,12 @@ export function boxOf(range: Range | null, { x, y }: { x: number; y: number }): 
   };
 }
 
+const flashes = new WeakMap<Window, ReturnType<typeof setTimeout>>();
+
 export function flash(win: Window, range: Range | null) {
   const w = win as HighlightWindow;
   if (!range) return;
-  const mark = new w.Highlight(range);
-  mark.priority = 2;
-  w.CSS.highlights.set('cho-flash', mark);
-  setTimeout(() => {
-    if (w.CSS?.highlights.get('cho-flash') === mark) w.CSS.highlights.delete('cho-flash');
-  }, 1800);
+  clearTimeout(flashes.get(win));
+  show(w, 'cho-flash', [range], 2);
+  flashes.set(win, setTimeout(() => w.CSS?.highlights.get('cho-flash')?.clear(), 1800));
 }
