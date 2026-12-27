@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, saveText, type Highlight } from './lib/api';
+  import { api, BARE, saveText, type Highlight } from './lib/api';
   import { deleteWithUndo } from './lib/actions';
   import { toast } from './lib/toast.svelte';
   import Icon from './Icon.svelte';
@@ -58,7 +58,7 @@
     <div class="scroll">
       {#each shown as h (h.id)}
         <article>
-          <p class="text"><span class="marked">{h.text}</span></p>
+          <p class="text"><span class={h.color === BARE ? 'commented' : 'marked'}>{h.text}</span></p>
           {#if editing === h.id}
             <Note highlight={h} focus done={async () => { editing = null; await refresh(); }} />
           {:else if h.note}

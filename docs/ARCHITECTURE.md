@@ -90,6 +90,8 @@ and at least 0.7 seconds. "Mark as read up to this page" is for books read elsew
 | `highlights.add`, `.update`, `.list`, `.delete`, `.markdown` | Highlights and notes. |
 | `settings.get`, `.set` | Any JSON value by key. |
 
+A comment without a highlight is stored as a highlight with the colour `none`. An older cho shows it in yellow.
+
 To avoid spoilers, ask for text only up to `position`, and search with `scope: "read"`.
 Offsets count in the stored text (`Core::section_text`). `Core::text` and `book.text` return text for
 reading, with words joined and image notes added, so turn a quote from an answer back into a place

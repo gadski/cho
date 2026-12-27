@@ -5,12 +5,13 @@
   /** A card about one passage, standing in the margin beside it. */
   export interface Card {
     key: string;
-    kind: 'translate' | 'explain' | 'ask' | 'comment';
+    kind: 'translate' | 'explain' | 'ask' | 'comment' | 'opinion';
     at: Quote;
     box: Box;
+    /** What cho noticed, or for `opinion` what the reader wrote. */
     comment?: string;
   }
-  const TITLES = { translate: 'Translation', explain: 'Explanation', ask: 'Ask cho', comment: 'cho noticed something' };
+  const TITLES = { translate: 'Translation', explain: 'Explanation', ask: 'Ask cho', comment: 'cho noticed something', opinion: 'What cho thinks' };
 </script>
 
 <script lang="ts">
@@ -37,7 +38,7 @@
   // A card never changes its passage: the reader makes a new one.
   // svelte-ignore state_referenced_locally
   const { key, kind, at, comment } = card;
-  let answer = $state(comment ?? '');
+  let answer = $state(kind === 'comment' ? (comment ?? '') : '');
   let writing = $state(false);
   let kept = $state(false);
   let error = $state.raw<unknown>(null);
@@ -91,7 +92,7 @@
     }
   }
 
-  onMount(() => void load());
+  onMount(() => void (kind === 'opinion' ? run(() => talk.ask(key, page(), { text: comment!, quote: at, comment: true })) : load()));
 </script>
 
 <aside class={['card answer', strip && 'strip']} {style} aria-label="Answer from cho" bind:clientHeight={tall}>

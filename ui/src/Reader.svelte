@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, setContext, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { api, openUrl, type Book, type Highlight, type Hit, type OpenBook, type Pos } from './lib/api';
+  import { api, BARE, openUrl, type Book, type Highlight, type Hit, type OpenBook, type Pos } from './lib/api';
   import type { Span } from './lib/anchors';
   import { assist, type Follow, type Moment, type Page, type Part, type Quote, type Range, type Settings } from './lib/assist';
   import { Conversation } from './lib/conversation.svelte';
@@ -270,6 +270,10 @@
           KeyT: () => about('translate'),
           KeyA: () => about('ask'),
           KeyD: () => toggleChat(),
+          KeyM: () => {
+            if (active) active = { ...active, fresh: true };
+            else if (selected || view?.selectAtPointer()) void highlight(BARE);
+          },
           KeyH: () => {
             if (active) void removeActive();
             else if (selected || view?.selectAtPointer()) void highlight();
@@ -298,15 +302,15 @@
   }
 
   /** Explains, translates or asks about what is selected, or the sentence under the pointer. */
-  function about(kind: 'explain' | 'translate' | 'ask') {
+  function about(kind: 'explain' | 'translate' | 'ask' | 'opinion', comment?: string) {
     let at: (Spot & { text: string; box: Box }) | null = selected;
     if (active && marked) at = { ...marked, box: active.box };
     if (!at && view?.selectAtPointer()) at = selected;
     if (!at) return;
     const { section, start, end, text, box } = at;
-    if (kind !== 'ask') hint.asked(text);
+    if (kind === 'explain' || kind === 'translate') hint.asked(text);
     if (kind === 'ask' && chat) quote = { section, start, end, text };
-    else openCard(kind, { section, start, end, text }, box);
+    else openCard(kind, { section, start, end, text }, box, comment);
   }
 
   function toggleChat() {
@@ -407,17 +411,23 @@
     view?.setHighlights(highlights);
   }
 
-  async function highlight() {
+  /** Saves what is selected and opens its note. With `BARE` the passage gets no colour. */
+  async function highlight(color?: string) {
     if (!selected) return;
     const { section, start, end, box } = selected;
     try {
-      const h = await api.addHighlight({ book: id, section, start, end });
+      const h = await api.addHighlight({ book: id, section, start, end, color });
       await refreshHighlights();
       view?.clearSelection();
       active = { id: h.id, box, fresh: true };
     } catch (e) {
       failed(e);
     }
+  }
+
+  /** Turns a comment into a highlight with a note. */
+  async function colour(h: Highlight) {
+    await api.updateHighlight(h.id, { color: 'yellow' }).then(refreshHighlights).catch(failed);
   }
 
   async function removeActive() {
@@ -671,8 +681,9 @@
   {/key}
 {:else if selected}
   {const s = $derived(selected)}
-  <div class={['card menu', strip && 'strip']} role="toolbar" aria-label="Selected text" style={beside(s.box, hint.shown ? 264 : 212)}>
-    <button class="btn" onclick={highlight}><span><i></i>Highlight</span><kbd>H</kbd></button>
+  <div class={['card menu', strip && 'strip']} role="toolbar" aria-label="Selected text" style={beside(s.box, hint.shown ? 304 : 252)}>
+    <button class="btn" onclick={() => highlight()}><span><i></i>Highlight</span><kbd>H</kbd></button>
+    <button class="btn" onclick={() => highlight(BARE)}><span>Comment</span><kbd>M</kbd></button>
     <button class="btn" onclick={() => about('explain')}><span>Explain</span><kbd>E</kbd></button>
     <button class="btn" onclick={() => about('translate')}><span>Translate</span><kbd>T</kbd></button>
     <button class="btn" onclick={() => about('ask')}><span>Ask cho</span><kbd>A</kbd></button>
@@ -681,8 +692,8 @@
   </div>
 {:else if active && marked}
   {const h = $derived(marked)}
-  <div class={['card menu mark', strip && 'strip']} role="group" aria-label="Highlight" style={beside(active.box, markTall)} bind:clientHeight={markTall}>
-    {#key h.id}<Note highlight={h} focus={active.fresh} done={refreshHighlights} />{/key}
+  <div class={['card menu mark', strip && 'strip']} role="group" aria-label={h.color === BARE ? 'Comment' : 'Highlight'} style={beside(active.box, markTall)} bind:clientHeight={markTall}>
+    {#key h.id}<Note highlight={h} focus={active.fresh} done={refreshHighlights} opinion={(note) => about('opinion', note)} />{/key}
     <div>
       <button class="btn" onclick={() => about('explain')}>Explain</button>
       <button class="btn" onclick={() => about('translate')}>Translate</button>
@@ -690,7 +701,8 @@
     </div>
     <div>
       <button class="btn mute" onclick={() => copy(h.text)}>Copy</button>
-      <button class="btn mute" onclick={removeActive}>Remove highlight</button>
+      {#if h.color === BARE}<button class="btn mute" onclick={() => colour(h)}>Highlight</button>{/if}
+      <button class="btn mute" onclick={removeActive}>{h.color === BARE ? 'Remove comment' : 'Remove highlight'}</button>
     </div>
   </div>
 {/if}

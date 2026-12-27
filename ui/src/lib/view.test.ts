@@ -36,6 +36,12 @@ describe('painting highlights', () => {
     expect(texts('cho-mark')).toEqual([]);
   });
 
+  it('keeps the colour off a passage that only has a comment', () => {
+    paint(win, [{ map, section: 0 }], [{ ...saved(0, 4), color: 'none' }, saved(5, 9)], null);
+    expect(texts('cho-comment')).toEqual(['One.']);
+    expect(texts('cho-mark')).toEqual(['Two.']);
+  });
+
   it('ends a flash by emptying it, and gives a second flash its full time', () => {
     flash(win, map.range({ start: 0, end: 4 }));
     const mark = registry.get('cho-flash');
