@@ -1,6 +1,6 @@
 //! One entry point for the web view. The Tauri app and the dev bridge both call [`call`].
 
-use crate::store::{chapter_at, Core, Scope, TocInput};
+use crate::store::{chapter_at, Core, PdfInput, Scope};
 use crate::text::Pos;
 use anyhow::{bail, Context, Result};
 use base64::Engine;
@@ -10,6 +10,11 @@ use std::path::Path;
 
 fn arg<T: DeserializeOwned>(params: &Value, name: &str) -> Result<T> {
     serde_json::from_value(params[name].clone()).with_context(|| format!("Bad value for {name}"))
+}
+
+fn base64_arg(params: &Value, name: &str) -> Result<Option<Vec<u8>>> {
+    let data: Option<String> = arg(params, name)?;
+    Ok(data.map(|d| base64::engine::general_purpose::STANDARD.decode(d)).transpose()?)
 }
 
 pub fn call(core: &Core, method: &str, p: Value) -> Result<Value> {
@@ -50,19 +55,15 @@ pub fn call(core: &Core, method: &str, p: Value) -> Result<Value> {
             let found = core.find_quote(&book()?, arg(&p, "from")?, arg(&p, "to")?, &quote)?;
             json!(found.map(|(section, start, end)| json!({ "section": section, "start": start, "end": end })))
         }
-        "pdf.text" => json!(core.section_text(&book()?, arg(&p, "section")?)?),
+        "pdf.page" => json!(core.pdf_page(&book()?, arg(&p, "page")?)?),
+        "pdf.where" => {
+            let pos = Pos { section: arg(&p, "section")?, offset: arg(&p, "offset")? };
+            json!(core.pdf_where(&book()?, pos)?)
+        }
+        "pdf.image" => json!(core.add_pdf_image(&book()?, &arg::<String>(&p, "name")?, &base64_arg(&p, "data")?.context("No data")?)?),
         "pdf.index" => {
-            let cover = arg::<Option<String>>(&p, "cover")?
-                .map(|c| base64::engine::general_purpose::STANDARD.decode(c))
-                .transpose()?;
-            json!(core.index_pdf(
-                &book()?,
-                arg(&p, "title")?,
-                arg(&p, "author")?,
-                arg(&p, "pages")?,
-                arg::<Vec<TocInput>>(&p, "toc")?,
-                cover,
-            )?)
+            let input: PdfInput = serde_json::from_value(p.clone()).context("Bad PDF text")?;
+            json!(core.index_pdf(&book()?, input, base64_arg(&p, "cover")?)?)
         }
 
         "reading.position" => {

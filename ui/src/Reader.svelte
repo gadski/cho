@@ -61,7 +61,8 @@
   /** Chapters whose end was already shown, so turning back and forth does not repeat it. */
   const ended = new Set<number>();
 
-  const pdf = $derived(open?.book.format === 'pdf');
+  /** The original pages of a PDF are on screen, not its text as a book. */
+  let printed = $state(false);
   const marked = $derived(highlights.find((h) => h.id === active?.id));
   const chapter = $derived.by(() => {
     if (!open || !place) return null;
@@ -101,6 +102,7 @@
       if (place.end > place.start) {
         void api.recordReading(id, place.section, place.start, place.end, shownFor).catch(console.error);
       }
+      for (const r of place.rest ?? []) void api.recordReading(id, r.section, r.start, r.end, shownFor).catch(console.error);
     }
     shownSince = now;
   }
@@ -119,6 +121,28 @@
     await api.markRead(id, { section: place.section, offset: place.end });
     panel = null;
     toast.show('Marked as read up to this page');
+  }
+
+  /** Shows a PDF as a book or as its original pages, at the same place. */
+  async function show(asPrinted: boolean) {
+    if (!open || !view || !place || asPrinted === printed) return;
+    const at = { section: place.section, offset: place.start };
+    flushReading();
+    selected = active = card = moment = null;
+    panel = null;
+    const old = view;
+    view = null;
+    old.destroy();
+    printed = asPrinted;
+    void api.setSetting(`printed:${id}`, asPrinted).catch(console.error);
+    view = await makeView({ ...open, highlights });
+    await view.goTo(at);
+  }
+
+  async function makeView(book: OpenBook): Promise<BookView> {
+    if (!printed) return new EpubView(host, book, style, events);
+    const { PdfView } = await import('./lib/pdf-view');
+    return new PdfView(host, book, style, events);
   }
 
   // ---- Moving around --------------------------------------------------------------------
@@ -162,7 +186,7 @@
 
   const SIZE_NAMES: Size[] = ['small', 'medium', 'large'];
   function resize(step: number) {
-    if (pdf) setStyle({ zoom: Math.min(2.5, Math.max(0.6, Math.round((style.zoom + step * 0.1) * 10) / 10)) });
+    if (printed) setStyle({ zoom: Math.min(2.5, Math.max(0.6, Math.round((style.zoom + step * 0.1) * 10) / 10)) });
     else setStyle({ size: SIZE_NAMES[Math.min(2, Math.max(0, SIZE_NAMES.indexOf(style.size) + step))] });
   }
 
@@ -207,6 +231,7 @@
             else if (selected || view?.selectAtPointer()) void highlight();
           },
           KeyC: () => toggle('contents'),
+          KeyO: () => void (open?.book.reflowed && show(!printed).catch(failed)),
         };
     // Physical keys, so shortcuts also work with a Russian keyboard layout.
     const action = actions[e.code];
@@ -269,8 +294,8 @@
     if (at.section !== place?.section || at.start !== place.start) return;
     const before = following;
     following = found;
-    if (end && found.part !== end.part && !end.open && !(pdf && found.part === end.part + 1)) end = null;
-    if (pdf && before && before.part !== null && before.status !== 'none' && found.part === before.part + 1) {
+    if (end && found.part !== end.part && !end.open && !(printed && found.part === end.part + 1)) end = null;
+    if (printed && before && before.part !== null && before.status !== 'none' && found.part === before.part + 1) {
       end = { part: before.part, open: false };
     }
     const next = found.moments[0];
@@ -293,7 +318,7 @@
   function endsChapter(): boolean {
     const at = following;
     // In a scrolling PDF the next chapter often begins on the same page. The footer offers it there.
-    if (pdf || !at || at.part === null || at.status === 'none' || !place || ended.has(at.part)) return false;
+    if (printed || !at || at.part === null || at.status === 'none' || !place || ended.has(at.part)) return false;
     return chars({ section: place.section, offset: place.end }, parts[at.part].end) <= 2;
   }
   function forward(): boolean {
@@ -394,43 +419,40 @@
     untrack(() => target?.setStyle(next));
   });
 
+  const events = {
+    place: onPlace,
+    select: (s: Selected | null) => {
+      // The layout can move under an open card, which then only follows its passage.
+      if (s && card && s.section === card.at.section && s.start === card.at.start && s.end === card.at.end) {
+        card = { ...card, box: s.box };
+      } else card = null;
+      selected = s;
+      active = null;
+      panel = null;
+      moment = null;
+    },
+    highlight: (hid: string, box: Box) => {
+      active = { id: hid, box };
+      card = moment = null;
+    },
+    link: (href: string, section: number) => void follow(href, section).catch(failed),
+    key: onKey,
+    forward,
+  };
+
   onMount(() => {
     let gone = false;
-    const events = {
-      place: onPlace,
-      select: (s: Selected | null) => {
-        // The layout can move under an open card, which then only follows its passage.
-        if (s && card && s.section === card.at.section && s.start === card.at.start && s.end === card.at.end) {
-          card = { ...card, box: s.box };
-        } else card = null;
-        selected = s;
-        active = null;
-        panel = null;
-        moment = null;
-      },
-      highlight: (hid: string, box: Box) => {
-        active = { id: hid, box };
-        card = moment = null;
-      },
-      link: (href: string, section: number) => void follow(href, section).catch(failed),
-      key: onKey,
-      forward,
-    };
     (async () => {
       let book = await api.open(id);
-      let made: BookView;
-      if (book.book.format === 'pdf') {
-        const { ensureIndexed, PdfView } = await import('./lib/pdf-view');
-        if (!book.book.indexed) {
-          await ensureIndexed(book.book, (done) => (status = `Reading the PDF… ${Math.round(done * 100)}%`));
-          book = await api.open(id);
-        }
-        if (gone) return;
-        made = new PdfView(host, book, style, events);
-      } else {
-        if (gone) return;
-        made = new EpubView(host, book, style, events);
+      if (!book.book.indexed) {
+        const { ensureIndexed } = await import('./lib/pdf-view');
+        await ensureIndexed(book.book, (done) => (status = `Reading the PDF… ${Math.round(done * 100)}%`));
+        book = await api.open(id);
       }
+      const pdf = book.book.format === 'pdf';
+      printed = pdf && (!book.book.reflowed || (await api.setting<boolean>(`printed:${id}`)) === true);
+      const made = await makeView(book);
+      if (gone) return made.destroy();
       open = book;
       highlights = book.highlights;
       shownSince = performance.now();
@@ -473,6 +495,9 @@
     <button class={['btn', panel === 'contents' && 'on']} aria-expanded={panel === 'contents'} onclick={() => toggle('contents')}><Icon name="list" />Contents</button>
     {#if back.length}<button class="btn" onclick={goBack}><Icon name="back" />Return</button>{/if}
     <span class="space" data-tauri-drag-region></span>
+    {#if open?.book.reflowed}
+      <button class={['btn', printed && 'on']} aria-pressed={printed} title="O" onclick={() => void show(!printed).catch(failed)}>Original pages</button>
+    {/if}
     <button class={['btn icon', panel === 'search' && 'on']} aria-label="Search this book" aria-expanded={panel === 'search'} onclick={() => toggle('search')}><Icon name="search" /></button>
     <button class="btn" disabled={!open} onclick={() => allHighlights(open!.book)}>Highlights</button>
     <button class={['btn aa', panel === 'style' && 'on']} aria-label="Text and theme" aria-expanded={panel === 'style'} onclick={() => toggle('style')}>Aa</button>
@@ -482,14 +507,14 @@
   <div class="page">
     <div class="host" bind:this={host}></div>
     {#if status}<p class="status mute">{status}</p>{/if}
-    {#if !pdf}
+    {#if !printed}
       <button class="btn turn mute" aria-label="Previous page" onclick={() => view?.prev()}><Icon name="left" size={22} /></button>
     {/if}
   </div>
 
   <footer class="mute">
     <span class="where">{chapter?.title ?? open?.book.title ?? ''}</span>
-    <span class="left">{pdf && place ? `Page ${place.page} of ${place.pages}` : (progress?.left ?? '')}</span>
+    <span class="left">{printed && place ? `Page ${place.page} of ${place.pages}` : (progress?.left ?? '')}</span>
     <span class="space"></span>
     {#if end && !end.open}<button class="btn" onclick={() => (end!.open = true)}>{ended.has(end.part) ? 'Back to the main points and quiz' : 'Main points and quiz of the last chapter'}</button>{/if}
     <button class="btn" onclick={() => view?.next()}>Next page<Icon name="right" /></button>
@@ -538,7 +563,7 @@
       {/each}
     </div>
     <button class="btn" aria-pressed={chosen.theme === 'system'} onclick={() => setStyle({ theme: 'system' })}>Follow macOS</button>
-    {#if pdf}
+    {#if printed}
       <span>Zoom</span>
       <div>
         <button class="btn" aria-label="Zoom out" onclick={() => resize(-1)}>−</button>

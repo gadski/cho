@@ -46,38 +46,53 @@ pub fn trim_range(s: &str, start: usize, end: usize) -> (usize, usize) {
 }
 
 /// Marks a hyphen at the end of a printed line that only broke the word.
-const BREAK: char = '\u{AD}';
+pub const BREAK: char = '\u{AD}';
 /// Marks a hyphen at the end of a printed line that belongs to the word.
-const KEEP: char = '\u{2011}';
+pub const KEEP: char = '\u{2011}';
+
+/// How often each word is in a book. The book itself is the dictionary that tells whether a
+/// hyphen at the end of a line belongs to the word: "well-" and "known" keep theirs if
+/// "well-known" is more common in it than "wellknown".
+pub struct Words(HashMap<String, usize>);
+
+impl Words {
+    pub fn count(pages: &[String]) -> Self {
+        static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{L}+(?:-\p{L}+)*").unwrap());
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        for page in pages.iter() {
+            for word in WORD.find_iter(page) {
+                let word = word.as_str().to_lowercase();
+                for pair in word.split('-').collect::<Vec<_>>().windows(2) {
+                    *counts.entry(pair.join("-")).or_default() += 1;
+                }
+                *counts.entry(word).or_default() += 1;
+            }
+        }
+        Words(counts)
+    }
+
+    pub fn keep_hyphen(&self, before: &str, after: &str) -> bool {
+        let count = |w: String| self.0.get(&w).copied().unwrap_or(0);
+        let (a, b) = (before.to_lowercase(), after.to_lowercase());
+        let (whole, hyphened) = (count(format!("{a}{b}")), count(format!("{a}-{b}")));
+        let particle = matches!(b.as_str(), "то" | "либо" | "нибудь" | "таки") || a == "кое";
+        if whole == hyphened { particle } else { hyphened > whole }
+    }
+}
 
 /// Decides for each hyphen at the end of a line whether it belongs to the word, and marks it.
-/// The text keeps its length, so offsets into it stay the same. The book itself is the
-/// dictionary: "well-" and "known" keep their hyphen if "well-known" is more common in it.
-pub fn mark_line_hyphens(pages: &mut [String]) {
-    static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{L}+(?:-\p{L}+)*").unwrap());
+/// The text keeps its length, so offsets into it stay the same.
+pub fn mark_line_hyphens(pages: &mut [String]) -> Words {
     static SPLIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\p{L}+)[-\u{2010}]([ \t]*\n\s*)(\p{Ll}+)").unwrap());
-    let mut counts: HashMap<String, usize> = HashMap::new();
-    for page in pages.iter() {
-        for word in WORD.find_iter(page) {
-            let word = word.as_str().to_lowercase();
-            for pair in word.split('-').collect::<Vec<_>>().windows(2) {
-                *counts.entry(pair.join("-")).or_default() += 1;
-            }
-            *counts.entry(word).or_default() += 1;
-        }
-    }
-    let count = |w: String| counts.get(&w).copied().unwrap_or(0);
+    let words = Words::count(pages);
     for page in pages.iter_mut() {
         *page = SPLIT
             .replace_all(page, |c: &regex::Captures| {
-                let (a, b) = (c[1].to_lowercase(), c[3].to_lowercase());
-                let (whole, hyphened) = (count(format!("{a}{b}")), count(format!("{a}-{b}")));
-                let particle = matches!(b.as_str(), "то" | "либо" | "нибудь" | "таки") || a == "кое";
-                let keep = if whole == hyphened { particle } else { hyphened > whole };
-                format!("{}{}{}{}", &c[1], if keep { KEEP } else { BREAK }, &c[2], &c[3])
+                format!("{}{}{}{}", &c[1], if words.keep_hyphen(&c[1], &c[3]) { KEEP } else { BREAK }, &c[2], &c[3])
             })
             .into_owned();
     }
+    words
 }
 
 /// Puts words together that were split at the end of a line, and drops invisible hyphens.

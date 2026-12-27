@@ -197,6 +197,7 @@ body { margin: 0 !important; padding: 0 !important; border: 0 !important; width:
 #cho-flow :not(pre, code, kbd, samp, pre *, code *, svg *, math, math *) { font-family: inherit !important; }
 #cho-flow :is(h1, h2, h3, h4, h5, h6) { break-after: avoid; line-height: 1.25; }
 #cho-flow :is(img, svg) { max-width: 100% !important; max-height: calc(var(--page-height) - 3rem) !important; object-fit: contain; break-inside: avoid; vertical-align: middle; }
+${this.style.theme === 'dark' ? '#cho-flow img.ink { filter: invert(.86) hue-rotate(180deg); }' : ''}
 #cho-flow :is(pre, table) { max-width: 100%; }
 #cho-flow pre { white-space: pre-wrap !important; overflow-wrap: anywhere; tab-size: 4; font-size: .85em; }
 #cho-flow :not(a, a *, svg *, img, math *) { color: inherit !important; background-color: transparent !important; }

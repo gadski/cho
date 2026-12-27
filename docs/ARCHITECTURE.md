@@ -30,7 +30,7 @@ In a browser: `CHO_DATA=.dev-data cargo run -p cho-dev-bridge -- sample_books/*.
 
 ## Places in a book
 
-A place is `Pos { section, offset }`. A section is a file of an EPUB in reading order, or a page of a PDF.
+A place is `Pos { section, offset }`. A section is a file of an EPUB in reading order, or a chapter of a PDF (a page, when the PDF cannot be read as a book).
 The offset counts UTF-16 units in the section's text, which is how JavaScript counts too.
 
 The core writes the HTML the reader shows, and the text it stores is exactly the text nodes of that HTML.
@@ -43,6 +43,17 @@ So an offset means the same in Rust and on the page. Two rules keep it that way:
 PDF text comes from pdf.js in the web view, once, at import (`pdf.index`). `ui/src/lib/pdf-text.ts` finds
 its paragraphs, and its contents: the outline, or else a printed contents page whose lines are links.
 Raise `PDF_TEXT_VERSION` in `store.rs` when that changes, and PDFs are read again when next opened.
+
+**A PDF becomes a book.** `ui/src/lib/pdf-layout.ts` finds the blocks of each page: paragraphs,
+headings, notes, tables, code, figures. A block holds only ranges of page text, never words, so a
+mistake in it cannot change what the author wrote. `crates/core/src/layout.rs` builds the sections
+from them, with a map between book and page offsets. The reader shows that book like an EPUB, and
+the original pages on request; `PageMap` in `anchors.ts` turns page offsets into book offsets, so
+highlights are the same in both. Pages the web view was unsure about are kept as `doubts`.
+Scans have no layout and keep one section per page.
+
+When a PDF is read again, `replace_index` moves highlights, the position and read ranges through
+the pages: old book, page, new book. `Core::on_moved` lets the assistant do the same for its places.
 
 A PDF stores printed lines, so words are cut at line ends. The core marks each such hyphen without
 changing the length of the text: a soft hyphen if it only broke the word, U+2011 if it belongs to it.

@@ -5,6 +5,7 @@
 
 pub mod api;
 pub mod epub;
+pub mod layout;
 pub mod render;
 pub mod store;
 pub mod text;

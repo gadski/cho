@@ -94,6 +94,15 @@ impl Assistant {
             failed: Mutex::default(),
         });
         let weak = Arc::downgrade(&this);
+        let moving = weak.clone();
+        this.core.on_moved(move |book, moves| {
+            let Some(this) = moving.upgrade() else { return };
+            lock(&this.parts).remove(book);
+            let chapters = this.parts(book).map(|p| p.iter().map(|p| (p.start, p.end, p.text_hash.clone())).collect());
+            if let Err(e) = chapters.and_then(|c: Vec<_>| Ok(this.store.move_places(book, moves, &c)?)) {
+                eprintln!("The assistant could not follow the changed text of a book: {e:?}");
+            }
+        });
         std::thread::spawn(move || {
             while let Some(this) = weak.upgrade() {
                 this.close_idle();

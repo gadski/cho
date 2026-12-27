@@ -2,13 +2,16 @@
 // they go to the dev bridge.
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { Part } from './assist';
+import type { Layout } from './pdf-layout';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 
 export interface Pos { section: number; offset: number }
 export interface Book {
   id: string; format: 'epub' | 'pdf'; title: string; author: string; language: string | null;
-  cover: string | null; indexed: boolean; addedAt: number; openedAt: number | null;
+  cover: string | null; indexed: boolean;
+  /** A PDF that also reads as a book, so its sections are chapters and not pages. */
+  reflowed: boolean; addedAt: number; openedAt: number | null;
   progress: number; highlights: number;
 }
 export interface SectionInfo { path: string; len: number; main: boolean }
@@ -31,6 +34,15 @@ export interface Section {
 export interface PdfIndex {
   title: string | null; author: string | null; pages: string[];
   toc: { depth: number; title: string; section: number; offset: number }[]; cover: string | null;
+  /** Null when the pages do not make a readable book. */
+  layout: Layout | null;
+}
+/** The text of a printed page, and where its letters are in the book. */
+export interface PdfPage { text: string; places: PagePlace[] }
+export interface PagePlace {
+  section: number; start: number; end: number; text: string;
+  /** Offset on the page, offset in the section, number of letters. */
+  pieces: [number, number, number][];
 }
 
 export const inApp = isTauri();
@@ -59,8 +71,10 @@ export const api = {
   link: (book: string, section: number, href: string) => call<Pos | null>('book.link', { book, section, href }),
   search: (book: string, query: string) => call<Hit[]>('book.search', { book, query }),
   parts: (book: string) => call<Part[]>('book.parts', { book }),
-  /** Stored text of a page, where hyphens that only broke a word at a line end are soft. */
-  pdfText: (book: string, section: number) => call<string>('pdf.text', { book, section }),
+  /** Hyphens that only broke a word at a line end are soft in the text. */
+  pdfPage: (book: string, page: number) => call<PdfPage>('pdf.page', { book, page }),
+  pdfWhere: (book: string, pos: Pos) => call<[number, number] | null>('pdf.where', { book, ...pos }),
+  addPdfImage: (book: string, name: string, data: string) => call<null>('pdf.image', { book, name, data }),
   indexPdf: (book: string, index: PdfIndex) => call<null>('pdf.index', { book, ...index }),
   setPosition: (book: string, pos: Pos) => call<null>('reading.position', { book, ...pos }),
   recordReading: (book: string, section: number, start: number, end: number, ms: number) =>

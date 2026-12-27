@@ -1,5 +1,5 @@
 // What the reader needs from a book view. EPUB and PDF each implement it.
-import type { TextMap, Span } from './anchors';
+import type { Places, Span } from './anchors';
 import type { Highlight, Pos } from './api';
 import type { Size, Theme } from './design';
 
@@ -22,6 +22,8 @@ export interface Place {
   page: number; pages: number;
   /** Where the free margin begins in window coordinates, or null if the window is too narrow. */
   margin: number | null;
+  /** More text on screen: a printed page can hold the end of one chapter and the start of another. */
+  rest?: Spot[];
 }
 
 export interface ViewEvents {
@@ -52,7 +54,7 @@ export interface BookView {
 }
 
 /** A piece of text on screen: an EPUB section or one PDF page. */
-export interface Layer { map: TextMap; section: number }
+export interface Layer { map: Places; section: number }
 
 type HighlightWindow = Window & typeof globalThis;
 

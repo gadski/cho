@@ -1,9 +1,22 @@
 // Converts between DOM places and text offsets. An offset counts UTF-16 units over all text
 // nodes under a root, which is exactly how the Rust core counts.
 
+import type { PagePlace } from './api';
+
 export interface Span { start: number; end: number }
 
-export class TextMap {
+/** What the reader needs to know about the text on screen, in offsets of the book. */
+export interface Places {
+  readonly root: Element;
+  readonly length: number;
+  range(span: Span): Range | null;
+  offset(node: Node, at: number): number;
+  span(range: Range): Span;
+  text(span: Span): string;
+  rect(offset: number): DOMRect | null;
+}
+
+export class TextMap implements Places {
   readonly nodes: Text[] = [];
   private readonly starts: number[] = [];
   readonly length: number;
@@ -93,6 +106,63 @@ export class TextMap {
   }
 }
 
+/** The part of a section that is on a printed page, where the letters stand in lines. */
+export class PageMap implements Places {
+  readonly root: Element;
+  readonly length: number;
+  private readonly byBook: PagePlace['pieces'];
+
+  constructor(private page: TextMap, private place: PagePlace) {
+    this.root = page.root;
+    this.length = place.end;
+    this.byBook = [...place.pieces].sort((a, b) => a[1] - b[1]);
+  }
+
+  /** Whether any letter of a stretch of the page is in this section. */
+  holds({ start, end }: Span): boolean {
+    return this.place.pieces.some(([at, , len]) => at < end && at + len > start);
+  }
+
+  range({ start, end }: Span): Range | null {
+    const inside = this.byBook.filter(([, offset, len]) => offset < end && offset + len > start);
+    if (!inside.length) return null;
+    const [a, b] = [inside[0], inside.at(-1)!];
+    return this.page.range({ start: a[0] + Math.max(0, start - a[1]), end: b[0] + Math.min(b[2], end - b[1]) });
+  }
+
+  /** The place in the book of an offset on the page, or of the next letter that is in the book. */
+  toBook(at: number): number {
+    const piece = this.place.pieces.find(([from, , len]) => from + len > at);
+    return piece ? piece[1] + Math.max(0, at - piece[0]) : this.place.end;
+  }
+
+  offset(node: Node, at: number): number { return this.toBook(this.page.offset(node, at)); }
+
+  span(range: Range): Span {
+    const { start, end } = this.page.span(range);
+    const last = this.place.pieces.findLast(([from]) => from < end);
+    return { start: this.toBook(start), end: last ? last[1] + Math.min(last[2], end - last[0]) : this.place.start };
+  }
+
+  text({ start, end }: Span): string {
+    return this.place.text.slice(Math.max(0, start - this.place.start), Math.max(0, end - this.place.start));
+  }
+
+  rect(offset: number): DOMRect | null {
+    const piece = this.byBook.find(([, from, len]) => from + len > offset);
+    return piece ? this.page.rect(piece[0] + Math.max(0, offset - piece[1])) : null;
+  }
+
+  /** The paragraph around an offset, as far as it is on this page. */
+  block(offset: number): Span {
+    const { start, end, text } = this.place;
+    const at = offset - start;
+    const before = Math.max(text.lastIndexOf('\n', at - 1), text.lastIndexOf('\t', at - 1));
+    const after = text.slice(at).search(/[\n\t]/);
+    return { start: start + before + 1, end: after < 0 ? end : offset + after };
+  }
+}
+
 /** Puts words together that were split at the end of a line, as `join_lines` in the core does. */
 export function joinLines(text: string): string {
   return text.replace(/\u00AD(?:[ \t]*\n\s*)?/g, '').replace(/\u2011[ \t]*\n\s*/g, '-');
@@ -105,7 +175,7 @@ const SHORT = /(?:^|[\s(«“".])(?:(?!I\.)\p{Lu}|Dr|Mr|Mrs|Ms|Prof|St|vs|Дж|�
 const openBracket = (s: string) => /\([^()]{0,200}$/.test(s);
 
 /** Grows a span to the full sentences it touches, staying inside `within`. */
-export function sentences(map: TextMap, span: Span, within: Span, lang?: string): Span {
+export function sentences(map: Places, span: Span, within: Span, lang?: string): Span {
   const text = map.text(within).replace(/\s/g, ' ');
   let segmenter: Intl.Segmenter;
   try {

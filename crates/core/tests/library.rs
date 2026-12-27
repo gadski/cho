@@ -1,4 +1,4 @@
-use cho_core::store::{Kind, Scope};
+use cho_core::store::{Kind, PdfInput, Scope};
 use cho_core::{Core, Pos};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -114,7 +114,7 @@ fn indexes_pdf_text_and_keeps_highlights_when_text_shifts() {
     assert!(!book.indexed && book.title == "Some paper");
     let index = |pages: &[&str]| {
         let pages = pages.iter().map(|s| s.to_string()).collect();
-        core.index_pdf(&book.id, None, None, pages, vec![], None).unwrap()
+        core.index_pdf(&book.id, PdfInput { pages, ..PdfInput::default() }, None).unwrap()
     };
     index(&["page one", "page two has words"]);
     let h = core.add_highlight(&book.id, 1, 5, 12, "green", "").unwrap();
@@ -123,6 +123,72 @@ fn indexes_pdf_text_and_keeps_highlights_when_text_shifts() {
     let moved = core.highlight(&h.id).unwrap();
     assert_eq!((moved.section, moved.start, moved.text.as_str()), (2, 9, "two has"));
     assert_eq!(core.position(&book.id).unwrap(), Some(Pos { section: 2, offset: 9 }));
+}
+
+/// A PDF that was read page by page becomes a book of chapters, and later an improved one.
+#[test]
+fn turns_pdf_pages_into_chapters_without_losing_places() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(dir.path(), "b:").unwrap();
+    let file = dir.path().join("p.pdf");
+    std::fs::write(&file, b"%PDF-1.7 fake").unwrap();
+    let id = core.import(&file).unwrap().id;
+    let pages = ["1\nOne\nThe first chap-\nter goes on over", "2\nthe page.\nTwo\nMore text here."];
+    let index = |layout: serde_json::Value| {
+        let input = serde_json::json!({
+            "title": null, "author": null, "pages": pages, "layout": layout,
+            "toc": [{ "depth": 0, "title": "One", "section": 0, "offset": 2 }, { "depth": 0, "title": "Two", "section": 1, "offset": 12 }],
+        });
+        core.index_pdf(&id, serde_json::from_value::<PdfInput>(input).unwrap(), None).unwrap();
+    };
+    index(serde_json::Value::Null);
+    assert!(!core.book(&id).unwrap().reflowed);
+    let h = core.add_highlight(&id, 0, 10, 25, "yellow", "note").unwrap();
+    assert_eq!(h.text, "first chapter");
+    core.set_position(&id, Pos { section: 1, offset: 16 }).unwrap();
+    core.record_reading(&id, 0, 0, 42, 20_000).unwrap();
+
+    let moved = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let seen = moved.clone();
+    core.on_moved(move |_, moves| *seen.lock().unwrap() = moves(1, 16, 20));
+    let first = serde_json::json!({ "doubts": [{ "page": 1, "why": "table" }], "blocks": [
+        { "kind": "heading", "level": 1, "runs": [[0, 2, 5]] },
+        { "kind": "p", "runs": [[0, 6, 21], [0, 22, 38], [1, 2, 11]] },
+        { "kind": "heading", "level": 1, "runs": [[1, 12, 15]] },
+        { "kind": "p", "runs": [[1, 16, 31]], "marks": [[1, 16, 20, "b"], [1, 21, 25, "a", "#p0:2"]] },
+    ] });
+    let check = |sections: usize| {
+        let h = core.highlight(&h.id).unwrap();
+        assert_eq!((h.section, h.start, h.end, h.text.as_str(), h.note.as_str()), (0, 8, 21, "first chapter", "note"));
+        let at = core.position(&id).unwrap().unwrap();
+        assert_eq!(core.text(&id, at, Pos { section: at.section, offset: at.offset + 4 }).unwrap(), "More");
+        assert_eq!(core.sections(&id).unwrap().len(), sections);
+        assert_eq!(core.resolve_link(&id, 0, "#p1:16").unwrap(), Some(at));
+        assert_eq!(core.pdf_where(&id, at).unwrap(), Some((1, 16)));
+    };
+    index(first.clone());
+    assert!(core.book(&id).unwrap().reflowed);
+    check(2);
+    assert_eq!(*moved.lock().unwrap(), Some((1, 4, 8)));
+    let page = core.section_html(&id, 1).unwrap();
+    assert_eq!(page.body, "<h1>Two</h1>\n<p><b>More</b> <a href=\"#\" data-href=\"#p0:2\">text</a> here.</p>\n");
+    assert_eq!(page.text, "Two\nMore text here.\n");
+    let printed = core.pdf_page(&id, 1).unwrap();
+    assert_eq!(printed.places.len(), 2);
+    assert_eq!(printed.places[0].text, "the page.");
+
+    // Read again, this time without a layout, and once more with one.
+    index(serde_json::Value::Null);
+    assert_eq!(core.highlight(&h.id).unwrap().text, "first chapter");
+    index(first);
+    check(2);
+
+    core.add_pdf_image(&id, "1-0.png", b"png").unwrap();
+    assert_eq!(core.resource(&format!("/{id}/__img/1-0.png")).unwrap().0, b"png");
+    assert!(core.add_pdf_image(&id, "../x.png", b"png").is_err());
+    assert!(core.resource(&format!("/{id}/__img/../../cho.db")).is_err());
+    core.remove(&id).unwrap();
+    assert!(core.resource(&format!("/{id}/__img/1-0.png")).is_err());
 }
 
 #[test]

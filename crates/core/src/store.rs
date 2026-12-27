@@ -1,6 +1,7 @@
 //! The library on disk: a SQLite database plus an untouched copy of every imported book.
 
 use crate::epub::Epub;
+use crate::layout::{self, Block, Piece, Places, TocEntry};
 use crate::render::{self, Rendered, TEXT_VERSION};
 use crate::text::{self, find_loose, len16, slice16, tidy, trim_range, Pos, Quote};
 use anyhow::{bail, Context, Result};
@@ -9,13 +10,13 @@ use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex, MutexGuard};
+use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// A page counts as read when it stayed open at least as long as a very fast reader needs.
 const SKIM_WPM: usize = 1200;
 /// Raise it when the text or contents that `pdf-view.ts` sends change, so PDFs are read again.
-const PDF_TEXT_VERSION: i64 = 2;
+const PDF_TEXT_VERSION: i64 = 3;
 /// Text after a position kept to find that position again.
 const POSITION_CONTEXT: usize = 80;
 
@@ -24,7 +25,13 @@ pub struct Core {
     dir: PathBuf,
     /// URL prefix under which the shell serves [`Core::resource`].
     base: String,
+    on_moved: OnceLock<OnMoved>,
 }
+
+/// Told when the places in a book have changed: the book, and a function from old to new places.
+type OnMoved = Box<dyn Fn(&str, &Moves) + Send + Sync>;
+/// `(section, start, end)` before and after. None when that text is gone.
+pub type Moves<'a> = dyn Fn(usize, usize, usize) -> Option<(usize, usize, usize)> + 'a;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +44,8 @@ pub struct Book {
     pub cover: Option<String>,
     /// PDFs are indexed by the web view after import; until then they have no text.
     pub indexed: bool,
+    /// True for a PDF whose text also reads as a book, so its sections are chapters, not pages.
+    pub reflowed: bool,
     pub added_at: i64,
     pub opened_at: Option<i64>,
     /// How far the reading position is into the book, from 0 to 1.
@@ -114,13 +123,55 @@ pub struct Highlight {
     pub created_at: i64,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TocInput {
     pub depth: usize,
     pub title: String,
     pub section: usize,
     #[serde(default)]
     pub offset: usize,
+}
+
+/// What the web view reads from a PDF.
+#[derive(Debug, Default, Deserialize)]
+pub struct PdfInput {
+    pub title: Option<String>,
+    pub author: Option<String>,
+    pub pages: Vec<String>,
+    #[serde(default)]
+    pub toc: Vec<TocInput>,
+    /// Missing when the pages do not make a readable book, as in a scan.
+    pub layout: Option<LayoutInput>,
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub struct LayoutInput {
+    pub blocks: Vec<Block>,
+    #[serde(default)]
+    pub doubts: Vec<Doubt>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Doubt {
+    pub page: usize,
+    pub why: String,
+}
+
+/// The text of a PDF page and where its letters are in the book.
+#[derive(Debug, Serialize)]
+pub struct PdfPage {
+    pub text: String,
+    pub places: Vec<PagePlace>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PagePlace {
+    pub section: usize,
+    pub start: usize,
+    pub end: usize,
+    pub text: String,
+    /// `[at, offset, len]`: `len` letters of the page from `at` on are in the section from `offset` on.
+    pub pieces: Vec<(usize, usize, usize)>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -199,8 +250,34 @@ CREATE TABLE highlights (
 );
 CREATE INDEX highlights_place ON highlights(book, section, start);
 CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-PRAGMA user_version = 1;
 ";
+
+/// Added in version 2 of the library.
+const PDF_SCHEMA: &str = "
+CREATE TABLE pdf_pages (            -- text as printed, which the blocks point into
+    book TEXT NOT NULL REFERENCES books(id),
+    idx INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    PRIMARY KEY (book, idx)
+) WITHOUT ROWID;
+CREATE TABLE pdf_layouts (
+    book TEXT PRIMARY KEY REFERENCES books(id),
+    blocks TEXT NOT NULL,           -- JSON: layout::Block
+    toc TEXT NOT NULL,              -- JSON: contents with places on pages
+    doubts TEXT NOT NULL            -- JSON: pages the web view was unsure about
+);
+CREATE TABLE pdf_sections (         -- only for PDFs that read as a book
+    book TEXT NOT NULL REFERENCES books(id),
+    idx INTEGER NOT NULL,
+    html TEXT NOT NULL,
+    map TEXT NOT NULL,              -- JSON: layout::Piece as [offset, page, at, len]
+    PRIMARY KEY (book, idx)
+) WITHOUT ROWID;
+PRAGMA user_version = 2;
+";
+
+/// Where a range of the old text is in the new one, in as many pieces as it takes.
+type MoveRanges<'a> = dyn Fn((usize, usize, usize)) -> Vec<(usize, usize, usize)> + 'a;
 
 /// Everything extracted from a book file that ends up in the database.
 struct Index {
@@ -229,11 +306,17 @@ impl Core {
         db.pragma_update(None, "foreign_keys", true)?;
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
         match version {
-            0 => db.execute_batch(&format!("BEGIN;{SCHEMA}COMMIT;"))?,
-            1 => {}
+            0 => db.execute_batch(&format!("BEGIN;{SCHEMA}{PDF_SCHEMA}COMMIT;"))?,
+            1 => db.execute_batch(&format!("BEGIN;{PDF_SCHEMA}COMMIT;"))?,
+            2 => {}
             _ => bail!("This library was made by a newer version of cho"),
         }
-        Ok(Core { db: Mutex::new(db), dir: dir.to_path_buf(), base: base.to_string() })
+        Ok(Core { db: Mutex::new(db), dir: dir.to_path_buf(), base: base.to_string(), on_moved: OnceLock::new() })
+    }
+
+    /// `run` is called each time the text of a book was put together anew. Works once.
+    pub fn on_moved(&self, run: impl Fn(&str, &Moves) + Send + Sync + 'static) {
+        let _ = self.on_moved.set(Box::new(run));
     }
 
     fn db(&self) -> MutexGuard<'_, Connection> {
@@ -307,6 +390,11 @@ impl Core {
         let book = self.book(id)?;
         self.db().execute("UPDATE books SET removed = 1 WHERE id = ?1", [id])?;
         let _ = std::fs::remove_file(self.file(id, &book.format));
+        if book.format == "pdf" {
+            // Its pictures go too, so it is read again if it ever comes back.
+            let _ = std::fs::remove_dir_all(self.file(id, "images"));
+            self.db().execute("UPDATE books SET text_version = 0 WHERE id = ?1", [id])?;
+        }
         Ok(())
     }
 
@@ -328,7 +416,8 @@ impl Core {
                 (SELECT SUM(len) FROM sections s WHERE s.book = books.id AND s.main),
                 (SELECT SUM(MIN(s.len, CASE WHEN s.idx < p.section THEN s.len ELSE p.start END))
                  FROM positions p JOIN sections s ON s.book = p.book AND s.idx <= p.section
-                 WHERE p.book = books.id AND s.main)
+                 WHERE p.book = books.id AND s.main),
+                EXISTS (SELECT 1 FROM pdf_sections d WHERE d.book = books.id)
              FROM books {tail}"
         ))?;
         let rows = q.query_map(args, |r| {
@@ -344,6 +433,7 @@ impl Core {
                 author: r.get(3)?,
                 language: r.get(4)?,
                 indexed: r.get(6)?,
+                reflowed: r.get(12)?,
                 added_at: r.get(7)?,
                 opened_at: r.get(8)?,
                 highlights: r.get(9)?,
@@ -363,91 +453,255 @@ impl Core {
             self.db().query_row("SELECT text_version FROM books WHERE id = ?1", [id], |r| r.get(0))?;
         if book.format == "epub" && version != TEXT_VERSION {
             let index = index_epub(&mut Epub::open(&self.file(id, "epub"))?);
-            self.replace_index(id, &index)?;
+            self.replace_index(id, &index, None, |_| Ok(()))?;
         }
         self.db().execute("UPDATE books SET opened_at = ?2 WHERE id = ?1", params![id, now()])?;
         Ok(())
     }
 
-    /// Stores the text of a PDF, one section per page. The web view calls this once.
-    pub fn index_pdf(
-        &self,
-        id: &str,
-        title: Option<String>,
-        author: Option<String>,
-        mut pages: Vec<String>,
-        toc: Vec<TocInput>,
-        cover: Option<Vec<u8>>,
-    ) -> Result<()> {
+    /// Stores what the web view read from a PDF. It becomes a book of chapters if it has a layout,
+    /// and otherwise a book with one section per page.
+    pub fn index_pdf(&self, id: &str, input: PdfInput, cover: Option<Vec<u8>>) -> Result<()> {
         if self.book(id)?.format != "pdf" {
             bail!("Only PDF text comes from the web view");
         }
         if let Some(cover) = &cover {
             std::fs::write(self.file(id, "cover"), cover)?;
         }
-        let count = pages.len();
-        text::mark_line_hyphens(&mut pages);
-        let index = Index {
-            sections: pages
-                .into_iter()
-                .enumerate()
-                .map(|(i, text)| IndexedSection { path: (i + 1).to_string(), text, images: vec![] })
-                .collect(),
-            toc: toc
-                .into_iter()
-                .filter(|t| t.section < count)
-                .map(|t| (t.depth, t.title, Pos { section: t.section, offset: t.offset }))
-                .collect(),
-        };
-        self.replace_index(id, &index)?;
+        let mut pages: Vec<String> = input.pages.iter().map(|p| p.replace(['\0', '\r'], " ")).collect();
+        let toc = input.toc.into_iter().filter(|t| t.section < pages.len()).collect();
+        let words = text::mark_line_hyphens(&mut pages);
+        self.store_pdf(id, pages, &words, toc, input.layout)?;
         let text = |s: Option<String>| s.map(|s| tidy(&s)).filter(|s| !s.is_empty());
         self.db().execute(
             "UPDATE books SET title = COALESCE(?2, title), author = COALESCE(?3, author),
                 cover = COALESCE(?4, cover) WHERE id = ?1",
-            params![id, text(title), text(author), cover.map(|_| "__cover")],
+            params![id, text(input.title), text(input.author), cover.map(|_| "__cover")],
         )?;
         Ok(())
     }
 
-    /// Swaps in newly extracted text and moves the position and highlights along with it.
-    fn replace_index(&self, id: &str, index: &Index) -> Result<()> {
+    fn store_pdf(&self, id: &str, pages: Vec<String>, words: &text::Words, toc: Vec<TocInput>, layout: Option<LayoutInput>) -> Result<()> {
+        let layout = layout.filter(|l| !l.blocks.is_empty());
+        let built = layout.as_ref().map(|l| {
+            let entries: Vec<TocEntry> =
+                toc.iter().map(|t| TocEntry { depth: t.depth, title: t.title.clone(), page: t.section, offset: t.offset }).collect();
+            layout::build(&pages, words, &l.blocks, &entries, &format!("{}/{id}/__img", self.base))
+        });
+        let index = match &built {
+            Some(b) => Index {
+                sections: b
+                    .sections
+                    .iter()
+                    .enumerate()
+                    .map(|(i, s)| IndexedSection { path: (i + 1).to_string(), text: s.text.clone(), images: s.images.clone() })
+                    .collect(),
+                toc: b.toc.clone(),
+            },
+            None => Index {
+                sections: pages
+                    .iter()
+                    .enumerate()
+                    .map(|(i, text)| IndexedSection { path: (i + 1).to_string(), text: text.clone(), images: vec![] })
+                    .collect(),
+                toc: toc.iter().map(|t| (t.depth, t.title.clone(), Pos { section: t.section, offset: t.offset })).collect(),
+            },
+        };
+        // The same letters are on the same pages, whatever the book looked like before.
+        let old_pages = self.pdf_pages(id)?;
+        let plain = |s: &str| s.replace([text::BREAK, text::KEEP, '\u{2010}'], "-");
+        let same = old_pages.len() == pages.len() && old_pages.iter().zip(&pages).all(|(a, b)| plain(a) == plain(b));
+        let old = same.then(|| self.places(id)).transpose()?;
+        let new = built.as_ref().map_or_else(|| Places::same(&pages), |b| Places::new(b.map.clone()));
+        let move_ranges = old.map(|old| move |range| old.moved(&new, range));
+        self.replace_index(id, &index, move_ranges.as_ref().map(|f| f as &MoveRanges), |tx| {
+            for table in ["pdf_pages", "pdf_layouts", "pdf_sections"] {
+                tx.execute(&format!("DELETE FROM {table} WHERE book = ?1"), [id])?;
+            }
+            for (i, text) in pages.iter().enumerate() {
+                tx.execute("INSERT INTO pdf_pages VALUES (?1, ?2, ?3)", params![id, i, text])?;
+            }
+            let (Some(layout), Some(built)) = (&layout, &built) else { return Ok(()) };
+            tx.execute(
+                "INSERT INTO pdf_layouts VALUES (?1, ?2, ?3, ?4)",
+                params![id, serde_json::to_string(&layout.blocks)?, serde_json::to_string(&toc)?, serde_json::to_string(&layout.doubts)?],
+            )?;
+            for (i, s) in built.sections.iter().enumerate() {
+                let map: Vec<_> = built.map.iter().filter(|p| p.section == i).map(|p| (p.offset, p.page, p.at, p.len)).collect();
+                tx.execute("INSERT INTO pdf_sections VALUES (?1, ?2, ?3, ?4)", params![id, i, s.html, serde_json::to_string(&map)?])?;
+            }
+            Ok(())
+        })
+    }
+
+    /// The text of the printed pages. Older libraries kept it as the sections of the book.
+    fn pdf_pages(&self, id: &str) -> Result<Vec<String>> {
+        let db = self.db();
+        for sql in ["SELECT text FROM pdf_pages WHERE book = ?1 ORDER BY idx", "SELECT text FROM sections WHERE book = ?1 ORDER BY idx"] {
+            let pages: Vec<String> = db.prepare(sql)?.query_map([id], |r| r.get(0))?.collect::<Result<_, _>>()?;
+            if !pages.is_empty() {
+                return Ok(pages);
+            }
+        }
+        Ok(vec![])
+    }
+
+    fn places(&self, id: &str) -> Result<Places> {
+        let maps: Vec<(usize, String)> = self
+            .db()
+            .prepare("SELECT idx, map FROM pdf_sections WHERE book = ?1 ORDER BY idx")?
+            .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        if maps.is_empty() {
+            return Ok(Places::same(&self.pdf_pages(id)?));
+        }
+        let mut all = vec![];
+        for (section, map) in maps {
+            let map: Vec<(usize, usize, usize, usize)> = serde_json::from_str(&map)?;
+            all.extend(map.into_iter().map(|(offset, page, at, len)| Piece { section, offset, page, at, len }));
+        }
+        Ok(Places::new(all))
+    }
+
+    /// Everything the web view needs to connect the letters of a printed page with the book.
+    pub fn pdf_page(&self, id: &str, page: usize) -> Result<PdfPage> {
+        let text = self.pdf_pages(id)?.into_iter().nth(page).context("This page does not exist")?;
+        let places = self.places(id)?;
+        let mut out: Vec<PagePlace> = vec![];
+        for p in places.on_page(page) {
+            let end = p.offset + p.len;
+            match out.iter_mut().find(|o| o.section == p.section) {
+                Some(o) => {
+                    (o.start, o.end) = (o.start.min(p.offset), o.end.max(end));
+                    o.pieces.push((p.at, p.offset, p.len));
+                }
+                None => out.push(PagePlace { section: p.section, start: p.offset, end, text: String::new(), pieces: vec![(p.at, p.offset, p.len)] }),
+            }
+        }
+        for o in &mut out {
+            o.text = slice16(&self.section_text(id, o.section)?, o.start, o.end).to_string();
+        }
+        Ok(PdfPage { text, places: out })
+    }
+
+    /// The printed page a place is on, and the offset in the text of that page.
+    pub fn pdf_where(&self, id: &str, pos: Pos) -> Result<Option<(usize, usize)>> {
+        Ok(self.places(id)?.to_page(pos))
+    }
+
+    /// Keeps a picture cut out of a PDF page.
+    pub fn add_pdf_image(&self, id: &str, name: &str, data: &[u8]) -> Result<()> {
+        if self.book(id)?.format != "pdf" || !is_image_name(name) {
+            bail!("Not a picture of this book");
+        }
+        let dir = self.file(id, "images");
+        std::fs::create_dir_all(&dir)?;
+        Ok(std::fs::write(dir.join(name), data)?)
+    }
+
+    /// Swaps in newly extracted text and moves the position, highlights and what was read along
+    /// with it. Without `moved`, places are found again by the words around them.
+    fn replace_index(
+        &self,
+        id: &str,
+        index: &Index,
+        moved: Option<&MoveRanges>,
+        more: impl FnOnce(&Transaction) -> Result<()>,
+    ) -> Result<()> {
         let version = if self.book(id)?.format == "pdf" { PDF_TEXT_VERSION } else { TEXT_VERSION };
         let texts: Vec<String> = index.sections.iter().map(|s| s.text.clone()).collect();
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        let highlights: Vec<(String, usize, usize, Quote)> = tx
-            .prepare("SELECT id, section, start, exact, prefix, suffix FROM highlights WHERE book = ?1")?
-            .query_map([id], |r| {
-                let quote = Quote { exact: r.get(3)?, prefix: r.get(4)?, suffix: r.get(5)? };
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, quote))
-            })?
+        let before: Vec<String> = self
+            .db()
+            .prepare("SELECT text FROM sections WHERE book = ?1 ORDER BY idx")?
+            .query_map([id], |r| r.get(0))?
             .collect::<Result<_, _>>()?;
-        for (hid, section, offset, quote) in highlights {
-            // An unmatched highlight keeps its old place; its saved text is still correct.
-            if let Some((pos, end)) = quote.locate(&texts, Pos { section, offset }) {
-                tx.execute(
-                    "UPDATE highlights SET section = ?2, start = ?3, end = ?4 WHERE id = ?1",
-                    params![hid, pos.section, pos.offset, end],
-                )?;
-            }
-        }
-        let position: Option<(usize, usize, String)> = tx
-            .query_row("SELECT section, start, context FROM positions WHERE book = ?1", [id], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        // The longest piece speaks for a range that came apart; ranges are whole in one section.
+        let mapped = |section: usize, start: usize, end: usize| -> Option<(usize, usize, usize)> {
+            let parts = moved?((section, start, end));
+            let section = parts.iter().max_by_key(|r| r.2 - r.1)?.0;
+            let mut here = parts.iter().filter(|r| r.0 == section);
+            let first = here.next()?;
+            Some((section, first.1, here.next_back().unwrap_or(first).2))
+        };
+        // Without a map, the words themselves tell. The same words may have other line breaks.
+        let search = |quote: &Quote, section: usize, start: usize| {
+            quote.locate(&texts, Pos { section, offset: start }).map(|(pos, end)| (pos.section, pos.offset, end)).or_else(|| {
+                let mut order: Vec<usize> = (0..texts.len()).collect();
+                order.sort_by_key(|i| i.abs_diff(section));
+                let words = text::join_lines(&quote.exact);
+                order.into_iter().find_map(|i| find_loose(&texts[i], &words).map(|(a, b)| (i, a, b)))
             })
-            .optional()?;
-        if let Some((section, offset, exact)) = position {
-            let quote = Quote { exact, prefix: String::new(), suffix: String::new() };
-            if let Some((pos, _)) = quote.locate(&texts, Pos { section, offset }) {
-                tx.execute(
-                    "UPDATE positions SET section = ?2, start = ?3 WHERE book = ?1",
-                    params![id, pos.section, pos.offset],
-                )?;
+        };
+        let whole = |section: usize, start: usize, end: usize| {
+            mapped(section, start, end).or_else(|| search(&Quote::capture(before.get(section)?, start, end), section, start))
+        };
+        {
+            let mut db = self.db();
+            let tx = db.transaction()?;
+            let highlights: Vec<(String, usize, usize, usize, Quote)> = tx
+                .prepare("SELECT id, section, start, end, exact, prefix, suffix FROM highlights WHERE book = ?1")?
+                .query_map([id], |r| {
+                    let quote = Quote { exact: r.get(4)?, prefix: r.get(5)?, suffix: r.get(6)? };
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, quote))
+                })?
+                .collect::<Result<_, _>>()?;
+            for (hid, section, start, end, quote) in highlights {
+                let found = mapped(section, start, end).or_else(|| search(&quote, section, start));
+                // An unmatched highlight keeps its old place; its saved text is still correct.
+                if let Some((section, start, end)) = found {
+                    let quote = Quote::capture(&texts[section], start, end);
+                    tx.execute(
+                        "UPDATE highlights SET section = ?2, start = ?3, end = ?4, exact = ?5, prefix = ?6, suffix = ?7 WHERE id = ?1",
+                        params![hid, section, start, end, quote.exact, quote.prefix, quote.suffix],
+                    )?;
+                }
             }
+            let position: Option<(usize, usize, String)> = tx
+                .query_row("SELECT section, start, context FROM positions WHERE book = ?1", [id], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })
+                .optional()?;
+            if let Some((section, offset, exact)) = position {
+                let found = mapped(section, offset, offset + POSITION_CONTEXT).map(|(section, start, _)| Pos { section, offset: start }).or_else(|| {
+                    let quote = Quote { exact, prefix: String::new(), suffix: String::new() };
+                    quote.locate(&texts, Pos { section, offset }).map(|(pos, _)| pos)
+                });
+                if let Some(pos) = found {
+                    let context = slice16(&texts[pos.section], pos.offset, pos.offset + POSITION_CONTEXT);
+                    tx.execute(
+                        "UPDATE positions SET section = ?2, start = ?3, context = ?4 WHERE book = ?1",
+                        params![id, pos.section, pos.offset, context],
+                    )?;
+                }
+            }
+            if let Some(moved) = moved {
+                let read: Vec<(usize, usize, usize)> = tx
+                    .prepare("SELECT section, start, end FROM read_ranges WHERE book = ?1")?
+                    .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                    .collect::<Result<_, _>>()?;
+                let mut read: Vec<_> = read.into_iter().flat_map(moved).collect();
+                read.sort_unstable();
+                tx.execute("DELETE FROM read_ranges WHERE book = ?1", [id])?;
+                let mut joined: Vec<(usize, usize, usize)> = vec![];
+                for r in read {
+                    match joined.last_mut() {
+                        Some(last) if last.0 == r.0 && r.1 <= last.2 + 2 => last.2 = last.2.max(r.2),
+                        _ => joined.push(r),
+                    }
+                }
+                for (section, start, end) in joined {
+                    tx.execute("INSERT INTO read_ranges VALUES (?1, ?2, ?3, ?4)", params![id, section, start, end])?;
+                }
+            }
+            write_index(&tx, id, index)?;
+            more(&tx)?;
+            tx.execute("UPDATE books SET text_version = ?2 WHERE id = ?1", params![id, version])?;
+            tx.commit()?;
         }
-        write_index(&tx, id, index)?;
-        tx.execute("UPDATE books SET text_version = ?2 WHERE id = ?1", params![id, version])?;
-        Ok(tx.commit()?)
+        if let (Some(run), false) = (self.on_moved.get(), before.is_empty()) {
+            run(id, &whole);
+        }
+        Ok(())
     }
 
     // ---- Content -----------------------------------------------------------------------
@@ -571,6 +825,18 @@ impl Core {
     }
 
     pub fn section_html(&self, id: &str, section: usize) -> Result<Rendered> {
+        let stored: Option<(String, String)> = self
+            .db()
+            .query_row(
+                "SELECT d.html, s.text FROM pdf_sections d JOIN sections s USING (book, idx) WHERE d.book = ?1 AND d.idx = ?2",
+                params![id, section],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        if let Some((body, text)) = stored {
+            let styles = vec![PDF_STYLE.to_string()];
+            return Ok(Rendered { body, len: len16(&text), text, styles, ..Rendered::default() });
+        }
         let path = self.section_path(id, section)?;
         let source = Epub::open(&self.file(id, "epub"))?.read_text(&path)?;
         Ok(render::render(&source, &path, &format!("{}/{id}", self.base)))
@@ -584,10 +850,10 @@ impl Core {
 
     /// Where a link inside the book leads. `None` means it leaves the book.
     pub fn resolve_link(&self, id: &str, section: usize, href: &str) -> Result<Option<Pos>> {
-        // The web view writes links inside a PDF as "#section:offset".
-        if let Some((s, o)) = href.strip_prefix('#').and_then(|h| h.split_once(':')) {
-            if let (Ok(section), Ok(offset), true) = (s.parse(), o.parse(), self.book(id)?.format == "pdf") {
-                return Ok(Some(Pos { section, offset }));
+        // The web view writes links inside a PDF as "#p<page>:<offset>".
+        if let Some((page, at)) = href.strip_prefix("#p").and_then(|h| h.split_once(':')) {
+            if let (Ok(page), Ok(at), true) = (page.parse(), at.parse(), self.book(id)?.format == "pdf") {
+                return Ok(self.places(id)?.to_book(page, at));
             }
         }
         let from = self.section_path(id, section)?;
@@ -615,6 +881,9 @@ impl Core {
         }
         if path == "__cover" && book.format == "pdf" {
             return Ok((std::fs::read(self.file(id, "cover"))?, "image/jpeg"));
+        }
+        if let Some(name) = path.strip_prefix("__img/").filter(|n| book.format == "pdf" && is_image_name(n)) {
+            return Ok((std::fs::read(self.file(id, "images").join(name))?, "image/png"));
         }
         let path = if path == "__cover" {
             self.db().query_row("SELECT COALESCE(cover, '') FROM books WHERE id = ?1", [id], |r| r.get::<_, String>(0))?
@@ -970,6 +1239,34 @@ impl Core {
         self.db().execute("INSERT OR REPLACE INTO settings VALUES (?1, ?2)", params![key, value.to_string()])?;
         Ok(())
     }
+}
+
+/// How a PDF looks as a book. The rest comes from the reader, as for an EPUB.
+const PDF_STYLE: &str = "
+p { margin: 0; text-indent: 1.5em; }
+:is(h1, h2, h3, h4, figure, table, blockquote, pre, .center, .caption) + p { text-indent: 0; }
+h1 { font-size: 1.7em; margin: 0 0 1em; }
+h2 { font-size: 1.35em; margin: 1.6em 0 .7em; }
+h3 { font-size: 1.12em; margin: 1.4em 0 .5em; }
+h4 { font-size: 1em; margin: 1.2em 0 .4em; }
+h1 + h2, h2 + h3, h3 + h4 { margin-top: 0; }
+.center { text-align: center; text-indent: 0; }
+p.item { padding-left: 1.5em; text-indent: -1.5em; margin: .35em 0; }
+p.note { font-size: .84em; margin: .9em 0; padding-left: 1em; border-left: 2px solid; border-color: color-mix(in srgb, currentColor 25%, transparent); text-indent: 0; }
+p.note + p.note { margin-top: -.4em; }
+blockquote { margin: 1em 1.5em; }
+figure { margin: 1.4em 0 .6em; text-align: center; }
+p.caption { font-size: .84em; text-align: center; text-indent: 0; margin: 0 0 1.4em; }
+table { border-collapse: collapse; margin: 1.2em 0; font-size: .86em; }
+td { padding: .35em .7em .35em 0; vertical-align: top; border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent); }
+pre { margin: 1em 0; }
+sup { font-size: .7em; line-height: 0; }
+u { text-decoration: underline; text-decoration-thickness: .13em; text-underline-offset: .2em; text-decoration-color: color-mix(in srgb, #e0b400 75%, transparent); }
+";
+
+/// Names that the web view gives to pictures from PDF pages, such as "12-1.png".
+fn is_image_name(name: &str) -> bool {
+    name.strip_suffix(".png").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit() || c == '-'))
 }
 
 /// The entry a place belongs to: the last one that starts at or before it.

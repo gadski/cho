@@ -4,6 +4,7 @@
 
 use crate::claude::lock;
 use anyhow::{Context, Result};
+use cho_core::{store::Moves, Pos};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -249,6 +250,51 @@ impl Store {
         Ok(())
     }
 
+    /// Follows the text of a book after it was put together anew: passages in chats, and what was
+    /// prepared for chapters, which the reader may have changed. `chapters` are the new ones.
+    pub fn move_places(&self, book: &str, moves: &Moves, chapters: &[(Pos, Pos, String)]) -> Result<()> {
+        let mut db = lock(&self.0);
+        let tx = db.transaction()?;
+        let quotes: Vec<(i64, String)> = tx
+            .prepare("SELECT id, quote FROM messages WHERE book = ?1 AND quote IS NOT NULL")?
+            .query_map([book], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        for (id, quote) in quotes {
+            let mut quote: Quote = serde_json::from_str(&quote)?;
+            if let Some(at) = moves(quote.section, quote.start, quote.end) {
+                (quote.section, quote.start, quote.end) = at;
+                tx.execute("UPDATE messages SET quote = ?2 WHERE id = ?1", params![id, serde_json::to_string(&quote)?])?;
+            }
+        }
+        // The session was told the old text and places. The next question starts a new one.
+        tx.execute("UPDATE chats SET session = NULL, sent = '[]', highlights = '[]' WHERE book = ?1", [book])?;
+
+        let rows: Vec<(String, [String; 3])> = tx
+            .prepare("SELECT hash, material, points, undo FROM chapters WHERE book = ?1 ORDER BY created_at DESC")?
+            .query_map([book], |r| Ok((r.get(0)?, [r.get(1)?, r.get(2)?, r.get(3)?])))?
+            .collect::<Result<_, _>>()?;
+        for (hash, json) in rows {
+            let mut found = vec![];
+            let mut json: Vec<Value> = json.iter().map(|j| serde_json::from_str(j)).collect::<Result<_, _>>()?;
+            json.iter_mut().for_each(|j| move_in(j, moves, &mut found));
+            // It belongs to the chapter that has most of its passages now.
+            let inside = |c: &(Pos, Pos, String)| found.iter().filter(|p| c.0 <= **p && **p < c.1).count();
+            let new = chapters.iter().filter(|c| inside(c) > 0).max_by_key(|c| inside(c)).map_or(&hash, |c| &c.2);
+            let taken = *new != hash
+                && tx.query_row("SELECT EXISTS (SELECT 1 FROM chapters WHERE book = ?1 AND hash = ?2)", [book, new], |r| r.get(0))?;
+            let new = if taken { &hash } else { new };
+            tx.execute(
+                "UPDATE chapters SET hash = ?3, material = ?4, points = ?5, undo = ?6 WHERE book = ?1 AND hash = ?2",
+                params![book, hash, new, json[0].to_string(), json[1].to_string(), json[2].to_string()],
+            )?;
+            if *new != hash {
+                tx.execute("UPDATE quiz_answers SET hash = ?3 WHERE book = ?1 AND hash = ?2", [book, &hash, new])?;
+                tx.execute("UPDATE OR REPLACE moments_shown SET hash = ?3 WHERE book = ?1 AND hash = ?2", [book, &hash, new])?;
+            }
+        }
+        Ok(tx.commit()?)
+    }
+
     // ---- Charm -------------------------------------------------------------------------
 
     pub fn moments_shown(&self, book: &str, hash: &str) -> Result<Vec<usize>> {
@@ -277,6 +323,27 @@ impl Store {
     }
 }
 
+/// Changes every `"at": [section, start, end]` inside a value.
+fn move_in(value: &mut Value, moves: &Moves, found: &mut Vec<Pos>) {
+    match value {
+        Value::Array(list) => list.iter_mut().for_each(|v| move_in(v, moves, found)),
+        Value::Object(map) => {
+            for (key, v) in map {
+                let at = if key == "at" { serde_json::from_value::<(usize, usize, usize)>(v.clone()).ok() } else { None };
+                match at {
+                    Some((section, start, end)) => {
+                        let new = moves(section, start, end);
+                        found.extend(new.map(|(section, offset, _)| Pos { section, offset }));
+                        *v = serde_json::json!(new);
+                    }
+                    None => move_in(v, moves, found),
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 fn message(r: &Row) -> rusqlite::Result<Message> {
     let quote: Option<String> = r.get(3)?;
     Ok(Message {
@@ -287,4 +354,36 @@ fn message(r: &Row) -> rusqlite::Result<Message> {
         later: r.get(4)?,
         spoiler: r.get(5)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn follows_a_book_whose_text_moved() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        store.chat("b").unwrap();
+        let quote = Some(Quote { section: 3, start: 5, end: 9, text: "word".into() });
+        store.add_message("b", 1, Message { id: 0, who: "reader".into(), text: "?".into(), quote, later: None, spoiler: None }).unwrap();
+        store.save_chat("b", &Chat { chat: 1, session: Some("s".into()), sent: vec![(3, 0, 9)], highlights: vec![] }).unwrap();
+        let point = Point { id: "p1".into(), text: "Mine".into(), basis: "text".into(), at: Some((3, 5, 9)), original: None };
+        store.save_prepared("b", "old", 1, "m", &json!({ "quiz": [{ "at": [4, 1, 2] }] }), &[point]).unwrap();
+        store.save_quiz_answer("b", "old", "q", "a", "partly").unwrap();
+        store.moment_shown("b", "old", 0, true).unwrap();
+
+        // Pages three and four are now in the second chapter.
+        let at = |section, offset| Pos { section, offset };
+        let chapters = [(at(0, 0), at(1, 0), "one".to_string()), (at(1, 0), at(2, 0), "two".to_string())];
+        store.move_places("b", &|s, a, b| Some((1, s * 100 + a, s * 100 + b)), &chapters).unwrap();
+        assert!(store.prepared("b", "old").unwrap().is_none());
+        let ready = store.prepared("b", "two").unwrap().unwrap();
+        assert_eq!(ready.points[0].at, Some((1, 305, 309)));
+        assert_eq!(ready.material["quiz"][0]["at"], json!([1, 401, 402]));
+        assert_eq!(store.moments_shown("b", "two").unwrap(), [0]);
+        assert_eq!(store.messages("b").unwrap()[0].quote.as_ref().unwrap().start, 305);
+        assert!(store.chat("b").unwrap().session.is_none());
+    }
 }
