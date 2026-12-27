@@ -273,7 +273,7 @@ ${this.style.theme === 'dark' ? '#cho-flow img.ink { filter: invert(.86) hue-rot
     const margin = this.margin === null ? null : this.host.getBoundingClientRect().left + this.margin;
     this.events.place(
       {
-        section: c.section, start: this.startOf(page), end: this.startOf(page + 1), page: page + 1, pages: this.pages, margin,
+        section: c.section, start: this.startOf(page), end: this.startOf(page + 1), page: page + 1, pages: this.pages, margin, gutter: true,
         first: c.section === 0 && page === 0,
         last: c.section === this.book.sections.length - 1 && page === this.pages - 1,
       },

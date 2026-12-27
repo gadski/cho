@@ -16,7 +16,7 @@ cho is young (version 0.1). [Download it for the Mac](https://github.com/gadski/
 
 | Panda | What it is doing | What that means |
 | --- | --- | --- |
-| <img src="docs/images/panda-rest.svg" width="72" alt="A sleeping panda"> | **Resting** | It stays quiet while you read. Click it to talk about the book. |
+| <img src="docs/images/panda-rest.svg" width="72" alt="A sleeping panda"> | **Resting** | It sleeps at the top of the margin, and now and then yawns or twitches an ear. Click it to talk about the book. |
 | <img src="docs/images/panda-comment.svg" width="72" alt="A panda looking at you"> | **Has a comment** | It noticed something on this page. It speaks at most twice a chapter, and you can ignore it. |
 | <img src="docs/images/panda-thinking.svg" width="72" alt="A panda chewing bamboo"> | **Thinking** | It chews bamboo until your answer starts. |
 | <img src="docs/images/panda-open.svg" width="72" alt="A panda holding the edge of a card"> | **Answering** | It holds the card with your answer. |
