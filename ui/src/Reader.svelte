@@ -39,7 +39,9 @@
   let highlights = $state.raw<Highlight[]>([]);
   let place = $state.raw<Place | null>(null);
   let selected = $state.raw<Selected | null>(null);
-  let active = $state.raw<{ id: string; box: Box } | null>(null);
+  /** The highlight whose window is open. A `fresh` one was just made, and its note takes the keys at once. */
+  let active = $state.raw<{ id: string; box: Box; fresh?: boolean } | null>(null);
+  let markTall = $state(0);
   let panel = $state<'contents' | 'search' | 'style' | null>(null);
   let status = $state('Opening…');
   let back = $state.raw<Pos[]>([]);
@@ -400,7 +402,7 @@
       const h = await api.addHighlight({ book: id, section, start, end });
       await refreshHighlights();
       view?.clearSelection();
-      active = { id: h.id, box };
+      active = { id: h.id, box, fresh: true };
     } catch (e) {
       failed(e);
     }
@@ -419,7 +421,7 @@
 
   const STRIP = 'left:calc((100vw - var(--side)) / 2);bottom:10px;transform:translateX(-50%)';
   /** Menus and answers stay this far down, so that the panda fits above them. */
-  const CARD_TOP = 102;
+  const CARD_TOP = 110;
   const topOf = (box: Box, tall: number) => Math.min(Math.max(box.top - 8, CARD_TOP), Math.max(CARD_TOP, height - tall - 72));
   /** Beside the sentence when there is a margin, else in the strip under the page. */
   function beside(box: Box, tall: number): string {
@@ -663,8 +665,8 @@
   </div>
 {:else if active && marked}
   {const h = $derived(marked)}
-  <div class={['card menu mark', strip && 'strip']} role="group" aria-label="Highlight" style={beside(active.box, 190)}>
-    {#key h.id}<Note highlight={h} done={refreshHighlights} />{/key}
+  <div class={['card menu mark', strip && 'strip']} role="group" aria-label="Highlight" style={beside(active.box, markTall)} bind:clientHeight={markTall}>
+    {#key h.id}<Note highlight={h} focus={active.fresh} done={refreshHighlights} />{/key}
     <div>
       <button class="btn" onclick={() => about('explain')}>Explain</button>
       <button class="btn" onclick={() => about('translate')}>Translate</button>
@@ -751,8 +753,8 @@
   .menu i { width: 14px; height: 14px; border-radius: 3px; background: var(--mark); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.18); }
   .hint { margin-top: 6px; padding: 9px 12px 6px; border-top: 1px solid var(--line); font-size: 13px; line-height: 18px; }
   kbd { font: 500 13px/18px var(--ui-font); color: var(--mute); }
-  .mark { width: 316px; padding: 12px; gap: 8px; }
-  .mark > div { display: flex; margin-left: -6px; }
+  .mark { width: 316px; max-height: calc(100vh - 182px); padding: 12px; gap: 8px; }
+  .mark > div { display: flex; flex: none; margin-left: -6px; }
   .charm { position: fixed; z-index: 7; width: 58px; height: 58px; padding: 0; border: 0; border-radius: 50%; background: none; }
   .charm span { width: 100%; height: 100%; display: grid; place-items: center; border-radius: 50%; animation: pop 0.45s cubic-bezier(0.3, 0.9, 0.4, 1); }
   .charm.comment span { background: var(--tint); }
