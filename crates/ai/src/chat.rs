@@ -31,6 +31,9 @@ pub struct Ask {
     quote: Option<QuoteAt>,
     /// What cho said about the passage before, such as a translation or its own comment.
     about: Option<String>,
+    /// The text is the reader's own comment on the passage, and they want to know what cho thinks of it.
+    #[serde(default)]
+    comment: bool,
     /// The reader lifted the spoiler limit.
     #[serde(default)]
     ahead: bool,
@@ -284,6 +287,9 @@ impl Assistant {
             tag("selection", &esc(&q.text));
         }
         tag("earlier_answer", &esc(ask.about.as_deref().unwrap_or("")));
+        if ask.comment {
+            tag("task", prompts::OPINION);
+        }
         m.push('\n');
         m.push_str(&esc(ask.text.trim()));
         Ok(m)

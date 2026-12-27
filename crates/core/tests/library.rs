@@ -54,6 +54,12 @@ fn saves_and_finds_highlights() {
     assert_eq!(h.chapter.as_deref(), Some("Third"));
     // The same passage again recolours it instead of stacking a second one.
     assert_eq!(core.add_highlight(&id, 1, 0, 11, "blue", "hm").unwrap().id, h.id);
+    // A comment without colour leaves the colour of a highlight alone, and a colour can be added to it later.
+    assert_eq!(core.add_highlight(&id, 1, 0, 11, "none", "").unwrap().color, "blue");
+    let bare = core.add_highlight(&id, 1, 0, 6, "none", "why?").unwrap();
+    let coloured = core.add_highlight(&id, 1, 0, 6, "yellow", "").unwrap();
+    assert_eq!((bare.color.as_str(), coloured.color.as_str(), coloured.note.as_str()), ("none", "yellow", "why?"));
+    core.delete_highlight(&bare.id).unwrap();
     assert_eq!(core.highlights(None, "ПРИВЕТ hm").unwrap().len(), 1);
     assert_eq!(core.highlights(Some(&id), "nothing").unwrap().len(), 0);
     assert!(core.add_highlight(&id, 1, 11, 12, "yellow", "").is_err());

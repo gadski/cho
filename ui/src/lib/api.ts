@@ -16,9 +16,12 @@ export interface Book {
 }
 export interface SectionInfo { path: string; len: number; main: boolean }
 export interface Chapter { index: number; depth: number; title: string; start: Pos; end: Pos; kind: 'body' | 'front' | 'back' | 'notes' }
+export const BARE = 'none';
 export interface Highlight {
   id: string; book: string; bookTitle: string; section: number; start: number; end: number;
   text: string; chapter: string | null; note: string; createdAt: number;
+  /** `BARE` for a comment that leaves the passage without colour. */
+  color: string;
 }
 export interface Hit {
   section: number; start: number; end: number;
@@ -84,9 +87,9 @@ export const api = {
   markRead: (book: string, pos: Pos) => call<null>('reading.mark', { book, ...pos }),
   highlightsMarkdown: (book: string | null) => call<string>('highlights.markdown', { book }),
   highlights: (query = '') => call<Highlight[]>('highlights.list', { query }),
-  addHighlight: (h: { book: string; section: number; start: number; end: number; note?: string }) =>
+  addHighlight: (h: { book: string; section: number; start: number; end: number; color?: string; note?: string }) =>
     call<Highlight>('highlights.add', h),
-  updateHighlight: (id: string, change: { note?: string }) =>
+  updateHighlight: (id: string, change: { note?: string; color?: string }) =>
     call<Highlight>('highlights.update', { id, ...change }),
   deleteHighlight: (id: string) => call<null>('highlights.delete', { id }),
   setting: <T>(key: string) => call<T | null>('settings.get', { key }),

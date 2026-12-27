@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount, setContext, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { api, hush, openUrl, speak, type Book, type Highlight, type Hit, type OpenBook, type Pos } from './lib/api';
+  import { api, BARE, hush, openUrl, speak, type Book, type Highlight, type Hit, type OpenBook, type Pos } from './lib/api';
   import type { Span } from './lib/anchors';
   import { assist, type Follow, type Moment, type Page, type Part, type Quote, type Range, type Settings } from './lib/assist';
   import { Conversation } from './lib/conversation.svelte';
@@ -39,7 +39,9 @@
   let highlights = $state.raw<Highlight[]>([]);
   let place = $state.raw<Place | null>(null);
   let selected = $state.raw<Selected | null>(null);
-  let active = $state.raw<{ id: string; box: Box } | null>(null);
+  /** The highlight whose window is open. A `fresh` one was just made, and its note takes the keys at once. */
+  let active = $state.raw<{ id: string; box: Box; fresh?: boolean } | null>(null);
+  let markTall = $state(0);
   let panel = $state<'contents' | 'search' | 'style' | null>(null);
   let status = $state('Opening…');
   let back = $state.raw<Pos[]>([]);
@@ -71,6 +73,8 @@
   let moment = $state.raw<{ part: number; moment: Moment; box: Box } | null>(null);
   /** The summary and quiz of a chapter. It stays loaded while the reader looks up a passage. */
   let end = $state<{ part: number; open: boolean } | null>(null);
+  /** Parts with main points and a quiz to come back to. The contents offer them. */
+  let ready = $state.raw<number[]>([]);
   /** Chapters whose end was already shown, so turning back and forth does not repeat it. */
   const ended = new SvelteSet<number>();
 
@@ -86,6 +90,7 @@
     const last = Math.max(start, end - 1);
     return open.chapters.findLast((c) => c.start.section < section || (c.start.section === section && c.start.offset <= last)) ?? null;
   });
+  const earlier = (a: Pos, b: Pos) => a.section < b.section || (a.section === b.section && a.offset < b.offset);
   function chars(from: Pos, to: Pos, mainOnly = false): number {
     let sum = 0;
     for (let i = from.section; i <= to.section && i < open!.sections.length; i++) {
@@ -213,6 +218,7 @@
     view?.clearSelection(); // Reports an empty selection, which also closes the panel.
     panel = next;
     active = null;
+    if (panel === 'contents') void assist.ready(id).then((r) => (ready = r)).catch(console.error);
     if (panel === 'search') setTimeout(() => searchBox?.select());
   }
 
@@ -268,6 +274,10 @@
             if (text) say(text.text);
           },
           KeyD: () => toggleChat(),
+          KeyM: () => {
+            if (active) active = { ...active, fresh: true };
+            else if (selected || view?.selectAtPointer()) void highlight(BARE);
+          },
           KeyH: () => {
             if (active) void removeActive();
             else if (selected || view?.selectAtPointer()) void highlight();
@@ -296,15 +306,15 @@
   }
 
   /** Explains, translates or asks about what is selected, or the sentence under the pointer. */
-  function about(kind: 'explain' | 'translate' | 'ask') {
+  function about(kind: 'explain' | 'translate' | 'ask' | 'opinion', comment?: string) {
     let at: (Spot & { text: string; box: Box }) | null = selected;
     if (active && marked) at = { ...marked, box: active.box };
     if (!at && view?.selectAtPointer()) at = selected;
     if (!at) return;
     const { section, start, end, text, box } = at;
-    if (kind !== 'ask') hint.asked(text);
+    if (kind === 'explain' || kind === 'translate') hint.asked(text);
     if (kind === 'ask' && chat) quote = { section, start, end, text };
-    else openCard(kind, { section, start, end, text }, box);
+    else openCard(kind, { section, start, end, text }, box, comment);
   }
 
   function toggleChat() {
@@ -385,6 +395,14 @@
     const last = Math.max(start, end - 1);
     return parts.findLastIndex((p) => p.start.section < section || (p.start.section === section && p.start.offset <= last));
   });
+  /** The part to offer beside each entry of the contents. A part can join several entries, and is named after one. */
+  const readyAt = $derived(new Map(ready.flatMap((i) => {
+    const p = parts[i];
+    if (!p || !open) return [];
+    const inside = open.chapters.filter((c) => !earlier(c.start, p.start) && earlier(c.start, p.end));
+    const entry = inside.find((c) => c.title === p.title) ?? inside[0];
+    return entry ? [[entry.index, i] as const] : [];
+  })));
   const nextPart = $derived(end ? parts.find((p, i) => i > end!.part && p.kind === 'body') : undefined);
   const markedIn = (part: Part) => highlights.filter((h) =>
     (h.section > part.start.section || (h.section === part.start.section && h.start >= part.start.offset)) &&
@@ -397,17 +415,23 @@
     view?.setHighlights(highlights);
   }
 
-  async function highlight() {
+  /** Saves what is selected and opens its note. With `BARE` the passage gets no colour. */
+  async function highlight(color?: string) {
     if (!selected) return;
     const { section, start, end, box } = selected;
     try {
-      const h = await api.addHighlight({ book: id, section, start, end });
+      const h = await api.addHighlight({ book: id, section, start, end, color });
       await refreshHighlights();
       view?.clearSelection();
-      active = { id: h.id, box };
+      active = { id: h.id, box, fresh: true };
     } catch (e) {
       failed(e);
     }
+  }
+
+  /** Turns a comment into a highlight with a note. */
+  async function colour(h: Highlight) {
+    await api.updateHighlight(h.id, { color: 'yellow' }).then(refreshHighlights).catch(failed);
   }
 
   async function removeActive() {
@@ -426,7 +450,7 @@
 
   const STRIP = 'left:calc((100vw - var(--side)) / 2);bottom:10px;transform:translateX(-50%)';
   /** Menus and answers stay this far down, so that the panda fits above them. */
-  const CARD_TOP = 102;
+  const CARD_TOP = 110;
   const topOf = (box: Box, tall: number) => Math.min(Math.max(box.top - 8, CARD_TOP), Math.max(CARD_TOP, height - tall - 72));
   /** Beside the sentence when there is a margin, else in the strip under the page. */
   function beside(box: Box, tall: number): string {
@@ -590,7 +614,11 @@
 {#if panel === 'contents' && open}
   <nav class="card panel contents" aria-label="Contents">
     {#each open.chapters as c (c.index)}
-      <button class={['btn', c.index === chapter?.index && 'on', c.kind !== 'body' && 'mute']} style:padding-left="{12 + c.depth * 16}px" onclick={() => jump(c.start)}>{c.title}</button>
+      {const part = $derived(readyAt.get(c.index))}
+      <div class="entry">
+        <button class={['btn', c.index === chapter?.index && 'on', c.kind !== 'body' && 'mute']} style:padding-left="{12 + c.depth * 16}px" onclick={() => jump(c.start)}>{c.title}</button>
+        {#if part !== undefined}<button class="btn mute" aria-label="Main points and quiz of {c.title}" onclick={() => showEnd(part)}>Points and quiz</button>{/if}
+      </div>
     {:else}
       <p class="mute">This book has no table of contents.</p>
     {/each}
@@ -660,8 +688,9 @@
   {/key}
 {:else if selected}
   {const s = $derived(selected)}
-  <div class={['card menu', strip && 'strip']} role="toolbar" aria-label="Selected text" style={beside(s.box, hint.shown ? 304 : 252)}>
-    <button class="btn" onclick={highlight}><span><i></i>Highlight</span><kbd>H</kbd></button>
+  <div class={['card menu', strip && 'strip']} role="toolbar" aria-label="Selected text" style={beside(s.box, hint.shown ? 344 : 292)}>
+    <button class="btn" onclick={() => highlight()}><span><i></i>Highlight</span><kbd>H</kbd></button>
+    <button class="btn" onclick={() => highlight(BARE)}><span>Comment</span><kbd>M</kbd></button>
     <button class="btn" onclick={() => about('explain')}><span>Explain</span><kbd>E</kbd></button>
     <button class="btn" onclick={() => about('translate')}><span>Translate</span><kbd>T</kbd></button>
     <button class="btn" onclick={() => about('ask')}><span>Ask cho</span><kbd>A</kbd></button>
@@ -671,8 +700,8 @@
   </div>
 {:else if active && marked}
   {const h = $derived(marked)}
-  <div class={['card menu mark', strip && 'strip']} role="group" aria-label="Highlight" style={beside(active.box, 190)}>
-    {#key h.id}<Note highlight={h} done={refreshHighlights} />{/key}
+  <div class={['card menu mark', strip && 'strip']} role="group" aria-label={h.color === BARE ? 'Comment' : 'Highlight'} style={beside(active.box, markTall)} bind:clientHeight={markTall}>
+    {#key h.id}<Note highlight={h} focus={active.fresh} done={refreshHighlights} opinion={(note) => about('opinion', note)} />{/key}
     <div>
       <button class="btn" onclick={() => about('explain')}>Explain</button>
       <button class="btn" onclick={() => about('translate')}>Translate</button>
@@ -680,7 +709,8 @@
     </div>
     <div>
       <button class="btn mute" onclick={() => copy(h.text)}>Copy</button>
-      <button class="btn mute" onclick={removeActive}>Remove highlight</button>
+      {#if h.color === BARE}<button class="btn mute" onclick={() => colour(h)}>Highlight</button>{/if}
+      <button class="btn mute" onclick={removeActive}>{h.color === BARE ? 'Remove comment' : 'Remove highlight'}</button>
     </div>
   </div>
 {/if}
@@ -737,6 +767,9 @@
   .panel { position: fixed; top: 52px; z-index: 9; }
   .contents { left: 176px; width: 380px; max-height: calc(100% - 130px); overflow: auto; padding: 8px; display: flex; flex-direction: column; }
   .contents .btn { white-space: normal; text-align: left; padding-block: 8px; flex: none; }
+  .entry { display: flex; flex: none; }
+  .entry .btn:first-child { flex: 1; min-width: 0; }
+  .entry .btn + .btn { white-space: nowrap; }
   .contents p { padding: 8px 12px; }
   .read { margin-top: 8px; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; }
   .search { right: calc(20px + var(--side)); width: 400px; max-height: calc(100% - 130px); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
@@ -759,8 +792,8 @@
   .menu i { width: 14px; height: 14px; border-radius: 3px; background: var(--mark); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.18); }
   .hint { margin-top: 6px; padding: 9px 12px 6px; border-top: 1px solid var(--line); font-size: 13px; line-height: 18px; }
   kbd { font: 500 13px/18px var(--ui-font); color: var(--mute); }
-  .mark { width: 316px; padding: 12px; gap: 8px; }
-  .mark > div { display: flex; margin-left: -6px; }
+  .mark { width: 316px; max-height: calc(100vh - 182px); padding: 12px; gap: 8px; }
+  .mark > div { display: flex; flex: none; margin-left: -6px; }
   .charm { position: fixed; z-index: 7; width: 58px; height: 58px; padding: 0; border: 0; border-radius: 50%; background: none; }
   .charm span { width: 100%; height: 100%; display: grid; place-items: center; border-radius: 50%; animation: pop 0.45s cubic-bezier(0.3, 0.9, 0.4, 1); }
   .charm.comment span { background: var(--tint); }

@@ -220,6 +220,7 @@ impl Assistant {
             }
 
             "follow" => self.follow(&book()?, arg(p, "page")?)?,
+            "chapter.ready" => json!(self.ready(&book()?)?),
             "chapter.get" => self.chapter(&book()?, arg(p, "part")?)?,
             "chapter.prepare" => {
                 self.prepare(&book()?, arg(p, "part")?)?;

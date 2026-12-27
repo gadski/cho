@@ -5,12 +5,13 @@
   /** A card about one passage, standing in the margin beside it. */
   export interface Card {
     key: string;
-    kind: 'translate' | 'explain' | 'ask' | 'comment';
+    kind: 'translate' | 'explain' | 'ask' | 'comment' | 'opinion';
     at: Quote;
     box: Box;
+    /** What cho noticed, or for `opinion` what the reader wrote. */
     comment?: string;
   }
-  const TITLES = { translate: 'Translation', explain: 'Explanation', ask: 'Ask cho', comment: 'cho noticed something' };
+  const TITLES = { translate: 'Translation', explain: 'Explanation', ask: 'Ask cho', comment: 'cho noticed something', opinion: 'What cho thinks' };
 </script>
 
 <script lang="ts">
@@ -38,7 +39,7 @@
   // A card never changes its passage: the reader makes a new one.
   // svelte-ignore state_referenced_locally
   const { key, kind, at, comment } = card;
-  let answer = $state(comment ?? '');
+  let answer = $state(kind === 'comment' ? (comment ?? '') : '');
   let writing = $state(false);
   let meaning = $state.raw<Defined | null>(null);
   let kept = $state(false);
@@ -94,7 +95,8 @@
   }
 
   onMount(() => {
-    void load();
+    if (kind === 'opinion') void run(() => talk.ask(key, page(), { text: comment!, quote: at, comment: true }));
+    else void load();
     if (kind !== 'translate') return;
     // The dictionary is on this Mac, so it answers first and also without a connection.
     const { section, start, end } = at;
@@ -131,7 +133,7 @@
 </aside>
 
 <style>
-  .answer { position: fixed; z-index: 6; width: 316px; padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 10px; max-height: calc(100vh - 174px); }
+  .answer { position: fixed; z-index: 6; width: 316px; padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 10px; max-height: calc(100vh - 182px); }
   header { display: flex; align-items: center; gap: 4px; min-height: 36px; }
   .strip header { gap: 10px; }
   header b { flex: 1; font: 600 14px/20px var(--ui-font); color: var(--blue); }

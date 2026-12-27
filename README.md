@@ -25,7 +25,7 @@ You can switch its comments off in the settings.
 
 ## What it does
 
-**Reading.** EPUB and PDF, with contents, search, highlights and notes. A PDF can be read as a book or as its original pages. If some pages may look wrong as a book, often because of a table, cho offers to have Claude check them. There are three text sizes and three themes: day, sepia and night. You can save your highlights as a Markdown file.
+**Reading.** EPUB and PDF, with contents, search, highlights and notes. A PDF can be read as a book or as its original pages. If some pages may look wrong as a book, often because of a table, cho offers to have Claude check them. There are three text sizes and three themes: day, sepia and night. You can also comment on a sentence without highlighting it, and ask cho what it thinks of your comment. You can save your highlights and comments as a Markdown file.
 
 **Explain and translate.** Click a sentence, then press <kbd>E</kbd> or <kbd>T</kbd>. The answer opens in the margin and never covers the text. You can translate into eleven languages.
 
@@ -39,7 +39,7 @@ You can switch its comments off in the settings.
 
 ![The chat says that the book takes a question up later, and offers to tell anyway](docs/images/chat.png)
 
-**After a chapter.** You get the main points and a short quiz. If you disagree with a point, argue with it. Nothing changes until you accept. This needs a book with a table of contents.
+**After a chapter.** You get the main points and a short quiz. If you disagree with a point, argue with it. Nothing changes until you accept. To come back to them later, open **Contents** and choose **Points and quiz** beside the chapter. This needs a book with a table of contents.
 
 ![A quiz question with the right answer explained](docs/images/quiz.png)
 
@@ -141,6 +141,7 @@ cho keeps the key in the Keychain of your Mac. **Remove key** deletes it from th
 | --- | --- |
 | <kbd>→</kbd> or <kbd>Space</kbd>, <kbd>←</kbd> | Next page, previous page |
 | <kbd>H</kbd> | Highlight the sentence, or remove its highlight |
+| <kbd>M</kbd> | Comment on the sentence without highlighting it |
 | <kbd>E</kbd>, <kbd>T</kbd>, <kbd>A</kbd> | Explain, translate, ask |
 | <kbd>R</kbd> | Read the selection aloud, or stop |
 | <kbd>D</kbd> | Discuss the book |

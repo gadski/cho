@@ -86,6 +86,13 @@ fn talks_to_claude_code() {
     let gamma = list.as_array().unwrap().iter().find(|w| w["word"] == "gamma").unwrap();
     assert_eq!(gamma["start"], 11);
 
+    // Chapters that were prepared can be found again.
+    let ready = || desk.call("chapter.ready", json!({})).unwrap().0;
+    assert_eq!(ready(), json!([]));
+    let hash = &desk.core.parts(&desk.book).unwrap()[0].text_hash;
+    db.execute("INSERT INTO chapters (book, hash, prompt, model, material, points, created_at) VALUES (?1, ?2, 1, 'm', '{}', '[]', 1)", [&desk.book, hash]).unwrap();
+    assert_eq!(ready(), json!([0]));
+
     // The chat knows what was read and nothing else.
     desk.core.record_reading(&desk.book, 0, 0, 60, 60_000).unwrap();
     let before = desk.heard("message").len();
@@ -97,6 +104,13 @@ fn talks_to_claude_code() {
     let sent = desk.heard("message").split_off(before);
     assert!(sent[0].to_string().contains("Alpha beta gamma") && !sent[1].to_string().contains("Alpha beta gamma"), "text is sent once");
     assert!(sent.iter().all(|m| !m.to_string().contains("butler")));
+
+    // A comment goes with its passage and the request for an opinion, and is kept as the reader wrote it.
+    let opinion = json!({ "page": PAGE, "text": "Beta <matters> most", "quote": { "section": 0, "start": 0, "end": 17 }, "comment": true, "ahead": false });
+    let (said, _) = desk.call("chat.ask", opinion).unwrap();
+    assert_eq!((said[0]["text"].as_str(), said[0]["quote"]["text"].as_str()), (Some("Beta <matters> most"), Some("Alpha beta gamma.")));
+    let sent = desk.heard("message").last().unwrap().as_str().unwrap().to_string();
+    assert!(sent.contains("<selection>\nAlpha beta gamma.") && sent.contains("<task>") && sent.ends_with("Beta &lt;matters> most"), "{sent}");
 
     // Asked to tell anyway, a copy of the conversation gets the unread passage.
     let runs = desk.heard("args").len();

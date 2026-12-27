@@ -1,25 +1,56 @@
 <script lang="ts">
-  import { api, type Highlight } from './lib/api';
+  import { onDestroy } from 'svelte';
+  import { api, BARE, type Highlight } from './lib/api';
+  import { takeFocus } from './lib/focus';
   import { toast } from './lib/toast.svelte';
 
-  let { highlight, focus = false, done }: { highlight: Highlight; focus?: boolean; done: () => unknown } = $props();
+  let { highlight, focus = false, done, opinion }: {
+    highlight: Highlight; focus?: boolean; done: () => unknown;
+    /** Asks cho what it thinks of the note. */
+    opinion?: (note: string) => void;
+  } = $props();
 
-  let saved = false;
-  async function save(text: string) {
-    if (saved) return;
-    saved = true;
+  // svelte-ignore state_referenced_locally
+  const { id, note } = highlight;
+  let text = $state(note);
+  /** What is stored. The note can be left and picked up again many times, as when the reader changes apps. */
+  let stored = note;
+  let gone = false;
+  let bare = false;
+  $effect.pre(() => {
+    if (highlight) bare = highlight.color === BARE;
+  });
+
+  async function save() {
+    const next = text.trim();
+    if (next === stored) return;
+    const before = stored;
+    stored = next;
     try {
-      if (text.trim() !== highlight.note) await api.updateHighlight(highlight.id, { note: text.trim() });
+      await api.updateHighlight(id, { note: next });
     } catch (e) {
+      stored = before;
       toast.show(String(e));
     }
+  }
+
+  async function leave() {
+    if (gone) return;
+    await save();
     await done();
   }
+
+  // A turned page or a click on it takes the field away, and WebKit then reports no blur.
+  onDestroy(() => {
+    gone = true;
+    // A comment without words is nothing, so it goes.
+    if (bare && !text.trim()) void api.deleteHighlight(id).then(done).catch(console.error);
+    else if (text.trim() !== stored) void save().then(done).catch(console.error);
+  });
 </script>
 
-<!-- svelte-ignore a11y_autofocus -->
-<textarea class="note" rows="1" aria-label="Note" placeholder="Add a note" autofocus={focus} value={highlight.note}
-  onblur={(e) => save(e.currentTarget.value)}
+<textarea class="note" rows="1" aria-label="Note" placeholder={highlight?.color === BARE ? 'Write a comment' : 'Add a note'} {@attach focus && takeFocus} bind:value={text}
+  onblur={leave}
   onkeydown={(e) => {
     e.stopPropagation();
     if (e.key === 'Escape' || (e.key === 'Enter' && !e.shiftKey)) {
@@ -27,3 +58,10 @@
       e.currentTarget.blur();
     }
   }}></textarea>
+{#if opinion && text.trim()}
+  <button class="btn outline opinion" onclick={() => opinion(text.trim())}>What does cho think?</button>
+{/if}
+
+<style>
+  .opinion { align-self: flex-start; flex: none; }
+</style>

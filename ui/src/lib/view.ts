@@ -1,6 +1,6 @@
 // What the reader needs from a book view. EPUB and PDF each implement it.
 import type { Places, Span } from './anchors';
-import type { Highlight, Pos } from './api';
+import { BARE, type Highlight, type Pos } from './api';
 import type { Size, Theme } from './design';
 
 export interface Style { theme: Theme | 'system'; size: Size; zoom: number }
@@ -86,7 +86,8 @@ export function paint(win: Window, layers: Layer[], all: Highlight[], asked: Spo
     .flatMap(({ map, section }) => spots.filter((s) => s.section === section).map((s) => map.range(s)))
     .filter((r) => r !== null);
   show(w, 'cho-ask', find(asked ? [asked] : []));
-  show(w, 'cho-mark', find(all), 1); // A saved sentence stays yellow while cho talks about it.
+  show(w, 'cho-comment', find(all.filter((h) => h.color === BARE)));
+  show(w, 'cho-mark', find(all.filter((h) => h.color !== BARE)), 1); // A saved sentence stays yellow while cho talks about it.
 }
 
 /** The box around a range, moved by where its document sits in the window. */

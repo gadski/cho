@@ -111,12 +111,14 @@ export const assist = {
   exportWords: (book: string | null, format: 'csv' | 'anki') => call<string>('words.export', { book, format }),
 
   chat: (book: string, page: Page) => call<{ messages: Message[]; knows: string; gaps: boolean }>('chat.list', { book, page }),
-  ask: (p: { book: string; page: Page; text: string; quote?: Omit<Quote, 'text'>; about?: string; ahead: boolean; job: string }, on: On) =>
+  ask: (p: { book: string; page: Page; text: string; quote?: Omit<Quote, 'text'>; about?: string; comment?: boolean; ahead: boolean; job: string }, on: On) =>
     call<Message[]>('chat.ask', p, on),
   tell: (p: { book: string; page: Page; message: number; job: string }, on: On) => call<Message>('chat.tell', p, on),
   clearChat: (book: string) => call<null>('chat.clear', { book }),
 
   follow: (book: string, page: Page) => call<Follow>('follow', { book, page }),
+  /** The parts whose main points and quiz can be opened at once. */
+  ready: (book: string) => call<number[]>('chapter.ready', { book }),
   chapter: (at: At) => call<Chapter>('chapter.get', at),
   prepare: (at: At) => call<Chapter>('chapter.prepare', at),
   editPoint: (at: At, id: string, text: string) => call<Chapter>('points.edit', { ...at, id, text }),
