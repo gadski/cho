@@ -1009,6 +1009,21 @@ impl Core {
             .context("This part of the book does not exist")
     }
 
+    /// The paragraph or the like around a place. Where that cannot be told, the line.
+    pub fn block_around(&self, id: &str, section: usize, offset: usize) -> Result<(usize, usize)> {
+        let text = self.section_text(id, section)?;
+        if let Ok(html) = self.section_html(id, section) {
+            // A book that is about to be read again can differ from its file for a moment.
+            if html.text == text {
+                return Ok(render::block_around(&html.body, offset));
+            }
+        }
+        let at = text::byte_at(&text, offset);
+        let start = text[..at].rfind(['\n', '\t']).map_or(0, |i| i + 1);
+        let end = text[at..].find(['\n', '\t']).map_or(text.len(), |i| at + i);
+        Ok((len16(&text[..start]), len16(&text[..end])))
+    }
+
     /// The text between two places, across sections, with words that a printed line split put
     /// together again. It is for reading; do not count offsets in it.
     pub fn text(&self, id: &str, from: Pos, to: Pos) -> Result<String> {
@@ -1375,7 +1390,7 @@ fn is_notes(title: &str) -> bool {
         .any(|w| title.contains(w))
 }
 
-fn hash(data: &[u8]) -> String {
+pub fn hash(data: &[u8]) -> String {
     Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
 }
 

@@ -102,7 +102,7 @@ export async function pickBooks(): Promise<string[]> {
 export async function saveText(name: string, text: string): Promise<boolean> {
   if (inApp) return invoke<boolean>('save_text', { name, text });
   const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([text], { type: 'text/markdown' }));
+  link.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
   link.download = name;
   link.click();
   return true;

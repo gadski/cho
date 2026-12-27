@@ -223,6 +223,32 @@ impl Writer<'_> {
     }
 }
 
+/// The paragraph, list item or the like around a place, read from the HTML that this file and
+/// `layout.rs` write. Offsets are those of the text in it.
+pub fn block_around(body: &str, offset: usize) -> (usize, usize) {
+    let (mut start, mut at, mut rest) = (0, 0, body);
+    while let Some(c) = rest.chars().next() {
+        if c == '<' {
+            let Some(close) = rest.find('>') else { break };
+            let name = rest[1..close].trim_start_matches('/').split_whitespace().next().unwrap_or("");
+            if BLOCK.contains(&name) && name != "br" {
+                if at > offset {
+                    return (start, at);
+                }
+                start = at;
+            }
+            // The parser swallows one newline right after <pre>.
+            let skip = usize::from(name == "pre" && !rest.starts_with("</") && rest[close + 1..].starts_with('\n'));
+            rest = &rest[close + 1 + skip..];
+        } else {
+            let len = if c == '&' { rest.find(';').map_or(1, |end| end + 1) } else { c.len_utf8() };
+            at += c.len_utf16();
+            rest = &rest[len..];
+        }
+    }
+    (start, at.max(start))
+}
+
 pub fn escape(s: &str, attr: bool, out: &mut String) {
     for c in s.chars() {
         match c {
@@ -298,6 +324,20 @@ mod tests {
             assert!(!out.body.contains(bad), "{bad} in {}", out.body);
         }
         assert!(out.body.contains("data-href=\"javascript:x()\""));
+    }
+
+    #[test]
+    fn finds_the_block_around_a_place() {
+        let out = r("<h1>One</h1>\n<div><p title=\"a > b\">Two &amp; <i>three</i>\nfour&#160;😀<br/>five</p><pre>\nsix\nseven</pre></div>");
+        let around = |word: &str| {
+            let at = crate::text::len16(&out.text[..out.text.find(word).unwrap()]);
+            let (a, b) = block_around(&out.body, at);
+            crate::text::slice16(&out.text, a, b).trim().to_string()
+        };
+        assert_eq!(around("One"), "One");
+        assert_eq!(around("three"), "Two & three\nfour\u{a0}😀\nfive");
+        assert_eq!(around("five"), around("Two"));
+        assert_eq!(around("seven"), "six\nseven");
     }
 
     #[test]

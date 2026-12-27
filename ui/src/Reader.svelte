@@ -10,6 +10,7 @@
   import { deleteWithUndo, minutesLeft } from './lib/actions';
   import { toast } from './lib/toast.svelte';
   import { EpubView } from './lib/epub-view';
+  import { WordHint } from './lib/word-hint.svelte';
   import Answer, { type Card } from './Answer.svelte';
   import ChapterEnd from './ChapterEnd.svelte';
   import CheckPdf, { type CheckState } from './CheckPdf.svelte';
@@ -18,7 +19,7 @@
   import Panda, { PANDA_RATIO, type Mood } from './Panda.svelte';
   import Note from './Note.svelte';
 
-  let { id, at, style, chosen, setStyle, library, allHighlights }: {
+  let { id, at, style, chosen, setStyle, library, allHighlights, vocabulary }: {
     id: string;
     at?: { pos: Pos; mark: Span };
     /** What is on screen; `chosen` still says "system" when the theme follows macOS. */
@@ -27,6 +28,7 @@
     setStyle: (change: Partial<Style>) => void;
     library: () => void;
     allHighlights: (reading: Book) => void;
+    vocabulary: (reading: Book) => void;
   } = $props();
 
   let host: HTMLElement;
@@ -48,6 +50,7 @@
   // The assistant. Reading never waits for any of it.
   // svelte-ignore state_referenced_locally
   const talk = new Conversation(id);
+  const hint = new WordHint();
   let settings = $state.raw<Settings | null>(null);
   let parts = $state.raw<Part[]>([]);
   let card = $state.raw<Card | null>(null);
@@ -56,6 +59,7 @@
   let chat = $state(false);
   /** The chat panel shows the settings. */
   let options = $state(false);
+  setContext('vocabulary', () => vocabulary(open!.book));
   setContext('connect', () => {
     card = null;
     chat = options = true;
@@ -292,6 +296,7 @@
     if (!at && view?.selectAtPointer()) at = selected;
     if (!at) return;
     const { section, start, end, text, box } = at;
+    if (kind !== 'ask') hint.asked(text);
     if (kind === 'ask' && chat) quote = { section, start, end, text };
     else openCard(kind, { section, start, end, text }, box);
   }
@@ -460,6 +465,7 @@
         card = { ...card, box: s.box };
       } else card = null;
       selected = s;
+      hint.selected(s);
       active = null;
       panel = null;
       moment = null;
@@ -498,6 +504,7 @@
       ask(assist.status().then((s) => (settings = s.settings)));
       ask(api.parts(id).then((p) => (parts = p)));
       ask(assist.open(id));
+      ask(hint.load());
       ask(talk.load(page()));
     })().catch((e) => (status = String(e)));
 
@@ -629,12 +636,13 @@
   {/key}
 {:else if selected}
   {const s = $derived(selected)}
-  <div class={['card menu', strip && 'strip']} role="toolbar" aria-label="Selected text" style={beside(s.box, 212)}>
+  <div class={['card menu', strip && 'strip']} role="toolbar" aria-label="Selected text" style={beside(s.box, hint.shown ? 264 : 212)}>
     <button class="btn" onclick={highlight}><span><i></i>Highlight</span><kbd>H</kbd></button>
     <button class="btn" onclick={() => about('explain')}><span>Explain</span><kbd>E</kbd></button>
     <button class="btn" onclick={() => about('translate')}><span>Translate</span><kbd>T</kbd></button>
     <button class="btn" onclick={() => about('ask')}><span>Ask cho</span><kbd>A</kbd></button>
     <button class="btn" onclick={() => copy(s.text)}><span>Copy</span><kbd>⌘C</kbd></button>
+    {#if hint.shown}<p class="hint mute">Double-click a word to translate only that word.</p>{/if}
   </div>
 {:else if active && marked}
   {const h = $derived(marked)}
@@ -718,6 +726,7 @@
   .menu > .btn { justify-content: space-between; min-height: 40px; }
   .menu > .btn span { display: flex; align-items: center; gap: 10px; }
   .menu i { width: 14px; height: 14px; border-radius: 3px; background: var(--mark); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.18); }
+  .hint { margin-top: 6px; padding: 9px 12px 6px; border-top: 1px solid var(--line); font-size: 13px; line-height: 18px; }
   kbd { font: 500 13px/18px var(--ui-font); color: var(--mute); }
   .mark { width: 316px; padding: 12px; gap: 8px; }
   .mark > div { display: flex; margin-left: -6px; }
@@ -727,6 +736,7 @@
   .charm.rest { opacity: 0.75; }
   .charm.rest:hover { opacity: 1; }
   @keyframes pop { from { transform: translateY(14px) scaleY(0.4); opacity: 0; } }
-  .strip { flex-direction: row; width: auto; }
+  .strip { flex-flow: row wrap; width: max-content; max-width: calc(100vw - var(--side) - 24px); }
+  .strip .hint { flex: 1 0 100%; }
   .strip.mark { width: min(620px, 92vw); }
 </style>

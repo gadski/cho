@@ -75,6 +75,41 @@ CREATE TABLE moments_shown (
 PRAGMA user_version = 1;
 ";
 
+/// Made on first use, together with the words that were translated before cho had a vocabulary.
+/// `user_version` stays 1, because an older cho only ignores this table and must still open the file.
+const WORDS: &str = "
+CREATE TABLE words (
+    id TEXT PRIMARY KEY,            -- a hash of the book, language, word and sentence; Anki knows the word by it
+    book TEXT NOT NULL,
+    language TEXT NOT NULL,
+    word TEXT NOT NULL,
+    before TEXT NOT NULL,           -- the rest of its sentence
+    after TEXT NOT NULL,
+    section INTEGER NOT NULL,
+    start INTEGER NOT NULL,
+    end INTEGER NOT NULL,
+    answer TEXT NOT NULL,           -- the translation and the note, as Claude wrote them
+    created_at INTEGER NOT NULL,
+    removed INTEGER NOT NULL DEFAULT 0      -- hidden, but asking again needs no new answer
+);
+";
+
+/// A translated word or short phrase, in the sentence where the reader met it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Word {
+    pub id: String,
+    pub book: String,
+    pub language: String,
+    pub word: String,
+    pub before: String,
+    pub after: String,
+    pub section: usize,
+    pub start: usize,
+    pub end: usize,
+    pub answer: String,
+    pub created_at: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Quote {
     pub section: usize,
@@ -150,6 +185,75 @@ impl Store {
             params![book, task, language, q.text, q.section, q.start, q.end, answer, now()],
         )?;
         Ok(())
+    }
+
+    // ---- Vocabulary --------------------------------------------------------------------
+
+    pub fn has_words(&self) -> Result<bool> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'words')";
+        Ok(lock(&self.0).query_row(sql, [], |r| r.get(0))?)
+    }
+
+    /// Every translation from before there was a vocabulary: book, language, passage, answer, time.
+    pub fn old_translations(&self) -> Result<Vec<(String, String, Quote, String, i64)>> {
+        let db = lock(&self.0);
+        let mut q = db.prepare(
+            "SELECT book, language, passage, section, start, end, answer, created_at FROM answers WHERE task = 'translate'",
+        )?;
+        let rows = q.query_map([], |r| {
+            let quote = Quote { text: r.get(2)?, section: r.get(3)?, start: r.get(4)?, end: r.get(5)? };
+            Ok((r.get(0)?, r.get(1)?, quote, r.get(6)?, r.get(7)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn start_words(&self, words: &[Word]) -> Result<()> {
+        let mut db = lock(&self.0);
+        let tx = db.transaction()?;
+        tx.execute_batch(WORDS)?;
+        words.iter().try_for_each(|w| save_word(&tx, w))?;
+        Ok(tx.commit()?)
+    }
+
+    pub fn save_word(&self, w: &Word) -> Result<()> {
+        save_word(&lock(&self.0), &Word { created_at: now(), ..w.clone() })
+    }
+
+    /// The answer for a word that was translated in this sentence before, also if it was removed.
+    pub fn word_answer(&self, id: &str) -> Result<Option<String>> {
+        Ok(lock(&self.0).query_row("SELECT answer FROM words WHERE id = ?1", [id], |r| r.get(0)).optional()?)
+    }
+
+    pub fn show_word(&self, id: &str, shown: bool) -> Result<()> {
+        lock(&self.0).execute("UPDATE words SET removed = ?2 WHERE id = ?1", params![id, !shown])?;
+        Ok(())
+    }
+
+    /// The newest first, each with the day it was translated.
+    pub fn words(&self) -> Result<Vec<(Word, String)>> {
+        let db = lock(&self.0);
+        let mut q = db.prepare(
+            "SELECT id, book, language, word, before, after, section, start, end, answer, created_at,
+                date(created_at / 1000, 'unixepoch', 'localtime')
+             FROM words WHERE NOT removed ORDER BY created_at DESC, id",
+        )?;
+        let rows = q.query_map([], |r| {
+            let word = Word {
+                id: r.get(0)?,
+                book: r.get(1)?,
+                language: r.get(2)?,
+                word: r.get(3)?,
+                before: r.get(4)?,
+                after: r.get(5)?,
+                section: r.get(6)?,
+                start: r.get(7)?,
+                end: r.get(8)?,
+                answer: r.get(9)?,
+                created_at: r.get(10)?,
+            };
+            Ok((word, r.get(11)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     // ---- Chat --------------------------------------------------------------------------
@@ -266,6 +370,21 @@ impl Store {
                 tx.execute("UPDATE messages SET quote = ?2 WHERE id = ?1", params![id, serde_json::to_string(&quote)?])?;
             }
         }
+        for table in ["answers", "words"] {
+            if table == "words" && !tx.query_row("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'words')", [], |r| r.get(0))? {
+                continue;
+            }
+            let places: Vec<(i64, usize, usize, usize)> = tx
+                .prepare(&format!("SELECT rowid, section, start, end FROM {table} WHERE book = ?1"))?
+                .query_map([book], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+                .collect::<Result<_, _>>()?;
+            for (row, section, start, end) in places {
+                if let Some((section, start, end)) = moves(section, start, end) {
+                    let sql = format!("UPDATE {table} SET section = ?2, start = ?3, end = ?4 WHERE rowid = ?1");
+                    tx.execute(&sql, params![row, section, start, end])?;
+                }
+            }
+        }
         // The session was told the old text and places. The next question starts a new one.
         tx.execute("UPDATE chats SET session = NULL, sent = '[]', highlights = '[]' WHERE book = ?1", [book])?;
 
@@ -344,6 +463,15 @@ fn move_in(value: &mut Value, moves: &Moves, found: &mut Vec<Pos>) {
     }
 }
 
+fn save_word(db: &Connection, w: &Word) -> Result<()> {
+    db.execute(
+        "INSERT OR REPLACE INTO words (id, book, language, word, before, after, section, start, end, answer, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![w.id, w.book, w.language, w.word, w.before, w.after, w.section, w.start, w.end, w.answer, w.created_at],
+    )?;
+    Ok(())
+}
+
 fn message(r: &Row) -> rusqlite::Result<Message> {
     let quote: Option<String> = r.get(3)?;
     Ok(Message {
@@ -372,6 +500,7 @@ mod tests {
         let point = Point { id: "p1".into(), text: "Mine".into(), basis: "text".into(), at: Some((3, 5, 9)), original: None };
         store.save_prepared("b", "old", 1, "m", &json!({ "quiz": [{ "at": [4, 1, 2] }] }), &[point]).unwrap();
         store.save_quiz_answer("b", "old", "q", "a", "partly").unwrap();
+        store.save_answer("b", "translate", "Russian", &Quote { section: 3, start: 5, end: 9, text: "word".into() }, "a").unwrap();
         store.moment_shown("b", "old", 0, true).unwrap();
 
         // Pages three and four are now in the second chapter.
@@ -385,5 +514,6 @@ mod tests {
         assert_eq!(store.moments_shown("b", "two").unwrap(), [0]);
         assert_eq!(store.messages("b").unwrap()[0].quote.as_ref().unwrap().start, 305);
         assert!(store.chat("b").unwrap().session.is_none());
+        assert_eq!(store.old_translations().unwrap()[0].2.start, 305, "also before there is a vocabulary");
     }
 }
