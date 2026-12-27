@@ -159,6 +159,8 @@ export class EpubView implements BookView {
     });
     this.current = { section, frame, doc, win: frame.contentWindow!, flow, map, pointer };
     this.listen(this.current);
+    // A bold or italic face can arrive after the pages were measured.
+    doc.fonts.addEventListener('loadingdone', () => this.current?.doc === doc && this.relayout());
     this.layout();
     this.paint();
     this.settle(target);
@@ -179,14 +181,14 @@ export class EpubView implements BookView {
 <meta http-equiv="Content-Security-Policy" content="${policy}">
 ${s.stylesheets.map((url) => `<link rel="stylesheet" href="${attr(url)}">`).join('')}
 ${s.styles.map((css) => `<style>${css}</style>`).join('')}
+<style>${BOOK_FONT_FACES}</style>
 <style id="cho-style">${this.css()}</style></head>
 <body class="${attr(s.bodyClass)}"><div id="cho-clip"><div id="cho-flow">${s.html}</div></div></body></html>`;
   }
 
   private css(): string {
     const { font, line } = SIZES[this.style.size];
-    return `${BOOK_FONT_FACES}
-${themeCss(this.style.theme)}
+    return `${themeCss(this.style.theme)}
 html { font-size: ${font}px !important; overflow: hidden !important; height: 100% !important; margin: 0 !important; padding: 0 !important; background: var(--page) !important; -webkit-text-size-adjust: none; }
 body { margin: 0 !important; padding: 0 !important; border: 0 !important; width: auto !important; max-width: none !important; height: 100% !important; font-size: 1rem !important; background: var(--page) !important; color: var(--ink) !important; font-family: ${BOOK_FONT} !important; cursor: default; }
 #cho-clip { position: absolute; clip-path: inset(-6px -12px); }
