@@ -471,7 +471,7 @@
 
   <footer class="mute">
     <span class="where">{chapter?.title ?? open?.book.title ?? ''}</span>
-    <span>{pdf && place ? `Page ${place.page} of ${place.pages}` : (progress?.left ?? '')}</span>
+    <span class="left">{pdf && place ? `Page ${place.page} of ${place.pages}` : (progress?.left ?? '')}</span>
     <span class="space"></span>
     {#if end && !end.open}<button class="btn" onclick={() => (end!.open = true)}>Back to the main points and quiz</button>{/if}
     <button class="btn" onclick={() => view?.next()}>Next page<Icon name="right" /></button>
@@ -604,7 +604,10 @@
   .turn { position: absolute; left: 14px; top: calc(50% - 30px); width: 44px; height: 60px; padding: 0; justify-content: center; }
   footer { height: 64px; padding: 0 20px 0 24px; display: flex; align-items: center; gap: 16px; flex: none; font-size: 13px; line-height: 18px; }
   .where { max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .left { white-space: nowrap; }
+  .where { flex: 0 1 auto; min-width: 0; }
   footer .space { flex: 1; }
+  footer .btn { flex: none; }
   footer .btn { color: var(--ink); }
   .progress { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--line-strong); }
 

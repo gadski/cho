@@ -22,6 +22,7 @@
 {#snippet language(key: 'translateTo' | 'explainIn', label: string)}
   <label class="row">{label}
     <select value={settings[key]} onchange={(e) => change({ [key]: e.currentTarget.value })}>
+      {#if key === 'explainIn'}<option value="the language of the book">The book's language</option>{/if}
       {#each LANGUAGES as l (l)}<option>{l}</option>{/each}
     </select>
   </label>

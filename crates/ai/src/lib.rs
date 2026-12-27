@@ -56,7 +56,7 @@ impl Default for Settings {
         Settings {
             model: "claude-opus-5-6".into(),
             translate_to: "Russian".into(),
-            explain_in: "English".into(),
+            explain_in: "the language of the book".into(),
             charm: true,
             prepare: true,
         }

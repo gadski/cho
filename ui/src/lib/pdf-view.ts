@@ -255,6 +255,9 @@ export class PdfView implements BookView {
     this.fit();
     if (this.width === old && this.left === left) return;
     const ratio = this.width / old;
+    // The pages are drawn anew, which ends a selection. One in a text field stays.
+    if (this.scroller.contains(document.getSelection()?.anchorNode ?? null)) document.getSelection()!.removeAllRanges();
+    this.events.select(null);
     for (const p of this.pages) {
       p.clear();
       p.el.style.width = `${this.width}px`;

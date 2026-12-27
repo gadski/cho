@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import type { Highlight } from './lib/api';
   import { assist, type Chapter, type Edit, type Point, type Question, type Range, type Verdict } from './lib/assist';
   import { takeFocus } from './lib/focus';
@@ -57,6 +57,7 @@
     const text = d.text.trim();
     const before = $state.snapshot(d.said);
     Object.assign(d, { text: '', busy: true, edits: [], error: null, said: [...before, { who: 'reader', text }] });
+    void keepInView();
     try {
       const { reply, edits } = await assist.debate(at, d.id, text, before);
       d.said = [...d.said, { who: 'cho', text: reply }];
@@ -65,7 +66,10 @@
       Object.assign(d, { text, said: before, error: e });
     }
     d.busy = false;
+    await keepInView();
   }
+  let talkBox = $state<HTMLElement>();
+  const keepInView = () => tick().then(() => talkBox?.scrollIntoView({ block: 'nearest' }));
   async function accept() {
     chapter = await assist.accept(at, $state.snapshot(debate!.edits));
     debate = null;
@@ -143,7 +147,7 @@
       {:else if p.basis === 'reader_view'}<p class="view">{@render you()} {p.text}</p>
       {:else}<p class="claim">{p.text}</p>{/if}
       {#if debate?.id === p.id}
-        <div class="debate">
+        <div class="debate" bind:this={talkBox}>
           {#each debate.said as s, i (i)}<p class={s.who === 'reader' ? 'said' : ''}>{s.text}</p>{/each}
           {#if debate.busy}<p class="wait" role="status"><Moth size={26} busy />cho is thinking</p>{/if}
           {#each debate.edits as e, i (i)}
@@ -284,7 +288,7 @@
   .row { display: flex; flex-wrap: wrap; gap: 8px; }
   textarea { width: 100%; resize: none; field-sizing: content; min-height: 60px; padding: 10px 12px; background: var(--card); border: 1px solid var(--line-strong); border-radius: 8px; user-select: text; -webkit-user-select: text; }
   .point > textarea { font: 400 19px/29px var(--book-font); }
-  .debate { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border-radius: 12px; background: var(--tint); }
+  .debate { scroll-margin: 16px; display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border-radius: 12px; background: var(--tint); }
   .debate :global(.field) { background: var(--card); }
   .said { font-weight: 500; }
   .offer { padding: 10px 12px; border-radius: 8px; background: var(--card); }
