@@ -5,6 +5,7 @@
   import { applyTheme } from './lib/design';
   import { DEFAULT_STYLE, type Shown, type Style } from './lib/view';
   import { toast } from './lib/toast.svelte';
+  import { updates } from './lib/updates.svelte';
   import Icon from './Icon.svelte';
   import Library from './Library.svelte';
   import Highlights from './Highlights.svelte';
@@ -91,6 +92,7 @@
       toast.show(String(e));
     }
     ready = true;
+    void updates.start().catch(console.error);
     await onIncomingBooks((paths) => void add(paths), (over) => (dropping = over));
   });
 </script>
@@ -113,6 +115,18 @@
       <button class={['btn', screen.name === 'library' && 'on']} onclick={() => show({ name: 'library' })}>Library</button>
       <button class={['btn', screen.name === 'highlights' && 'on']} onclick={() => show({ name: 'highlights' })}>Highlights</button>
       <span class="space" data-tauri-drag-region></span>
+      {#if updates.next}
+        {#if updates.problem}<span class="problem mute" role="status">{updates.problem}</span>{/if}
+        {#if updates.step === 'loading'}
+          <span class="update mute">Downloading cho {updates.next}, {Math.round(updates.share * 100)}%</span>
+        {:else if updates.step === 'ready' || updates.step === 'installing'}
+          <button class="btn update" disabled={updates.step === 'installing'} onclick={() => void updates.install()}>
+            {updates.step === 'installing' ? 'Updating' : 'Restart to update'}
+          </button>
+        {:else}
+          <button class="btn update" onclick={() => void updates.download()}>Update to cho {updates.next}</button>
+        {/if}
+      {/if}
       <button class="btn outline" onclick={async () => add(await pickBooks())}><Icon name="plus" />Add a book</button>
     </div>
     {#if screen.name === 'library'}
@@ -133,6 +147,9 @@
 
 <style>
   .screen { height: 100%; display: flex; flex-direction: column; }
+  .update { font: 500 14px/20px var(--ui-font); margin-right: 8px; }
+  .problem { font-size: 13px; line-height: 18px; text-align: right; }
+  .btn.update { color: var(--blue); }
   .drop {
     position: fixed; inset: 12px; display: grid; place-items: center; font: 500 20px/28px var(--ui-font); z-index: 30;
     border: 2px dashed var(--blue); border-radius: 12px; background: var(--desk); opacity: 0.94; pointer-events: none;
