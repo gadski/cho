@@ -1,0 +1,54 @@
+name: Something is wrong
+description: cho crashes, shows a book badly, or does something it should not.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Please do not attach a book that you have no right to share, and never paste an API key.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Also say what you expected. A screenshot helps.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we make it happen?
+      placeholder: |
+        1. Open a book
+        2. Click a sentence
+        3. Press E
+    validations:
+      required: true
+  - type: dropdown
+    id: book
+    attributes:
+      label: What kind of book?
+      options: [EPUB, PDF, Both, It has nothing to do with a book]
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: How is cho connected to Claude?
+      options: [Claude Code, API key, Not connected]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of cho
+      description: In the menu bar, choose cho, then About cho.
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: Your Mac
+      description: The macOS version, and whether it has an Apple or an Intel chip.
+      placeholder: macOS 26.2, Apple M3
+    validations:
+      required: true
