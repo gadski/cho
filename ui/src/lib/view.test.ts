@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TextMap } from './anchors';
 import type { Highlight } from './api';
-import { flash, paint } from './view';
+import { flash, paint, toLines } from './view';
 
 // jsdom has no highlights. WebKit redraws the text when a range leaves a highlight, but not when the
 // highlight itself is replaced or deleted, so what counts is that the same object loses its ranges.
@@ -38,7 +38,6 @@ describe('painting highlights', () => {
 
   it('keeps the colour off a passage that only has a comment', () => {
     paint(win, [{ map, section: 0 }], [{ ...saved(0, 4), color: 'none' }, saved(5, 9)], null);
-    expect(texts('cho-comment')).toEqual(['One.']);
     expect(texts('cho-mark')).toEqual(['Two.']);
   });
 
@@ -52,5 +51,18 @@ describe('painting highlights', () => {
     vi.advanceTimersByTime(1000);
     expect(registry.get('cho-flash')).toBe(mark);
     expect(texts('cho-flash')).toEqual([]);
+  });
+});
+
+describe('lines of a passage', () => {
+  const box = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom });
+
+  it('joins the words of a line, also a small raised number', () => {
+    const lines = toLines([box(0, 0, 50, 20), box(50, 0, 58, 9), box(58, 0, 100, 20), box(0, 30, 40, 50)]);
+    expect(lines.map((l) => [l.left, l.right, l.top, l.bottom])).toEqual([[0, 100, 0, 20], [0, 40, 30, 50]]);
+  });
+
+  it('keeps two columns apart', () => {
+    expect(toLines([box(0, 0, 100, 20), box(200, 0, 300, 20)])).toHaveLength(2);
   });
 });

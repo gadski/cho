@@ -49,7 +49,7 @@
   });
 </script>
 
-<textarea class="note" rows="1" aria-label="Note" placeholder={highlight?.color === BARE ? 'Write a comment' : 'Add a note'} {@attach focus && takeFocus} bind:value={text}
+<textarea class="note hand" rows="1" aria-label="Note" placeholder={highlight?.color === BARE ? 'Write a comment' : 'Add a note'} {@attach focus && takeFocus} bind:value={text}
   onblur={leave}
   onkeydown={(e) => {
     e.stopPropagation();

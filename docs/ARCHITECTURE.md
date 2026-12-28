@@ -92,6 +92,10 @@ and at least 0.7 seconds. "Mark as read up to this page" is for books read elsew
 
 A comment without a highlight is stored as a highlight with the colour `none`. An older cho shows it in yellow.
 
+Notes look as if the reader wrote them into the book with a pencil. `ui/src/Pencil.svelte` puts them on the `sheet` of a view, which lies over
+the text and moves with it, so the page itself is not changed. `ui/src/lib/pencil.ts` draws the lines and places the words.
+The id of a note is the seed of its lines, so they look the same each time. Without a margin only the underline is shown.
+
 To avoid spoilers, ask for text only up to `position`, and search with `scope: "read"`.
 Offsets count in the stored text (`Core::section_text`). `Core::text` and `book.text` return text for
 reading, with words joined and image notes added, so turn a quote from an answer back into a place

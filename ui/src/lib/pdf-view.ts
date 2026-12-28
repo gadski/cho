@@ -9,7 +9,7 @@ import { PageMap, TextMap, type Span } from './anchors';
 import { api, BOOK_URL, type Book, type Highlight, type OpenBook, type PdfIndex, type Pos } from './api';
 import { EDGE, MARGIN, placeColumn, THEMES, type Theme } from './design';
 import { Pointer } from './pointer';
-import { boxOf, flash, paint, type BookView, type Layer, type Shown, type Spot, type ViewEvents } from './view';
+import { boxOf, flash, letterBoxes, makeSheet, paint, toLines, type BookView, type Layer, type Passage, type Shown, type Spot, type ViewEvents } from './view';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -297,6 +297,8 @@ class Page {
 }
 
 export class PdfView implements BookView {
+  readonly sheet = makeSheet();
+  readonly room = null;
   private pdf: PDFDocumentProxy | null = null;
   private pages: Page[] = [];
   private highlights: Highlight[];
@@ -361,7 +363,7 @@ export class PdfView implements BookView {
       el.style.height = `${(this.width * first.height) / first.width}px`;
       this.pages.push(new Page(i, el, this.book.book));
     }
-    this.scroller.append(...this.pages.map((p) => p.el));
+    this.scroller.append(...this.pages.map((p) => p.el), this.sheet);
   }
 
   private fit() {
@@ -435,6 +437,7 @@ export class PdfView implements BookView {
     });
     await Promise.all(near.map((p) => p.render(this.pdf!, this.width, this.style.theme)));
     this.paint();
+    if (!this.gone) this.events.drawn();
   }
 
   private paint() {
@@ -521,6 +524,31 @@ export class PdfView implements BookView {
 
   boxOf(at: Spot) {
     return boxOf(this.layer(at.section, at)?.map.range(at) ?? null, { x: 0, y: 0 });
+  }
+
+  passage(at: Spot): Passage | null {
+    const origin = this.sheet.getBoundingClientRect();
+    const lines: Passage['lines'] = [];
+    let begins = false;
+    for (const page of this.pages) {
+      for (const { map, section } of page.layers) {
+        const range = section === at.section ? map.range(at) : null;
+        if (!range) continue;
+        begins ||= map.toBook(0) <= at.start;
+        const found = toLines(letterBoxes(range), origin);
+        const words = [...page.map!.root.querySelectorAll('span')].map((w) => w.getBoundingClientRect()).sort((a, b) => a.left - b.left);
+        for (const line of found) {
+          const y = line.middle + origin.y;
+          for (const w of words) {
+            if (!w.width || w.top > y || w.bottom < y || w.right - origin.x <= line.edge) continue;
+            // Another column stands between the sentence and the margin. An arrow must not point at that one.
+            line.edge = w.left - origin.x > line.edge + 24 ? Infinity : w.right - origin.x;
+          }
+        }
+        lines.push(...found);
+      }
+    }
+    return lines.length ? { lines, begins } : null;
   }
 
   mark(at: Spot | null) {
