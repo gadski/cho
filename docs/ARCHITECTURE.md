@@ -7,7 +7,7 @@ interface in the system web view. The two speak through one function.
 | --- | --- |
 | `crates/core` | Import, text extraction, search, position, what was read, highlights. SQLite. No interface code. |
 | `crates/ai` | The assistant: explains, translates, talks about the book, prepares chapters. Runs Claude Code. |
-| `src-tauri` | The Mac app: windows, dialogs, updates, files opened from Finder, the `book://` scheme. |
+| `src-tauri` | The Mac app: windows, dialogs, updates, reading aloud (`speech.rs`), files opened from Finder, the `book://` scheme. |
 | `crates/dev-bridge` | Serves the core over `127.0.0.1` so the interface also runs in a plain browser. Development only. |
 | `ui` | Svelte and TypeScript. `ui/src/lib/design.ts` holds every colour, size, margin and font. |
 
@@ -114,6 +114,7 @@ as `POST /api/assist/<method>`. The interface side starts in `ui/src/lib/assist.
 | `chat.rs` | The conversation about a book, and answers from further ahead. |
 | `chapters.rs` | Main points, quiz and the charm's comments, prepared once 10% of a chapter is read. |
 | `words.rs` | The vocabulary: which translations are words, their sentences, and the files for Anki and spreadsheets. |
+| `dictionary.rs` | What the dictionaries of the Mac say about a word, and the language of a word. |
 | `repair.rs` | Checks of doubtful PDF pages. |
 | `store.rs` | `assistant.db`, beside `cho.db`. |
 
@@ -125,6 +126,9 @@ Rules that are easy to break:
   turns `@path` into the file's contents and a leading `/` into a command, even with tools switched off.
 - Prepared chapters cover text the reader has not reached. Only what is on or before the page may be shown.
 - A translated word or phrase of up to six words goes to `words`, keyed by its sentence, because the same word means something else in another one. Longer passages and whole sentences go to `answers`.
+- Meanings come from the dictionaries switched on in the Dictionary app, through private calls of macOS that are found while cho runs.
+  Without them the card shows only the answer. The texts are licensed to Apple, so never store, export or send them, or put them into tests.
+  `CHO_WORDS=bank,mice cargo test -p cho-ai says -- --ignored --nocapture` prints what a Mac finds.
 - `words` is made on first use, together with the words among older answers. `user_version` stays 1, so an older cho still opens the file.
 - `sentences` in `text.rs` finds the same sentence as `sentences` in `anchors.ts`. Change them together.
 - The Anki file names each note by the id of its word. Never change how that id is made, or a second import doubles every card.

@@ -1,6 +1,7 @@
 //! The vocabulary: single words and short phrases the reader has translated, each with the
 //! sentence it came from. Whole sentences do not belong in it.
 
+use crate::dictionary::{self, Meaning};
 use crate::provider::{lock, Result};
 use crate::store::{Quote, Word};
 use crate::Assistant;
@@ -17,6 +18,15 @@ const LONGEST_UNSPACED: usize = 10;
 /// What is kept of an endless sentence on each side of the word.
 const LONGEST_SIDE: usize = 300;
 
+/// What the dictionaries of the Mac say about a selected word or phrase.
+#[derive(Debug, Serialize)]
+pub struct Defined {
+    /// Without the marks around it.
+    pub word: String,
+    #[serde(flatten)]
+    pub meaning: Meaning,
+}
+
 /// A word as the reader sees it.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,6 +34,7 @@ pub struct Entry {
     pub id: String,
     pub book: String,
     pub book_title: String,
+    pub book_language: Option<String>,
     pub author: String,
     pub chapter: Option<String>,
     pub section: usize,
@@ -107,6 +118,14 @@ impl Assistant {
         self.find_word(book, language, quote)
     }
 
+    /// None if the selection is no word or phrase.
+    pub(crate) fn define(&self, book: &str, mut quote: Quote) -> Result<Option<Defined>> {
+        quote.text = tidy(slice16(&self.core.section_text(book, quote.section)?, quote.start, quote.end));
+        let Some(Word { word, .. }) = self.find_word(book, "", &quote)? else { return Ok(None) };
+        let meaning = dictionary::define(&word, self.core.book(book)?.language.as_deref());
+        Ok(Some(Defined { word, meaning }))
+    }
+
     fn find_word(&self, book: &str, language: &str, quote: &Quote) -> Result<Option<Word>> {
         if !is_phrase(&tidy(&quote.text)) {
             return Ok(None);
@@ -151,7 +170,7 @@ impl Assistant {
             let (translation, note) = split(&w.answer);
             let chapter = chapter_at(chapters, Pos { section: w.section, offset: w.start }).map(|c| c.title.clone());
             let entry = Entry {
-                id: w.id, book: w.book, book_title: info.title.clone(), author: info.author.clone(), chapter,
+                id: w.id, book: w.book, book_title: info.title.clone(), book_language: info.language.clone(), author: info.author.clone(), chapter,
                 section: w.section, start: w.start, end: w.end,
                 word: w.word, translation, note, before: w.before, after: w.after, day,
             };
@@ -298,7 +317,7 @@ mod tests {
 
     fn word() -> Entry {
         Entry {
-            id: "1f".into(), book: "b".into(), book_title: "Mind, Body & \"Soul\"".into(), author: "A. Writer".into(), chapter: None,
+            id: "1f".into(), book: "b".into(), book_title: "Mind, Body & \"Soul\"".into(), book_language: None, author: "A. Writer".into(), chapter: None,
             section: 0, start: 0, end: 0, word: "bank".into(), translation: "берег".into(), note: "О реке, а не о деньгах.".into(),
             before: "-We sat on the <left> ".into(), after: ", and \"ate\".".into(), day: "2026-12-31".into(),
         }

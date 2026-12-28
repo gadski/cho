@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { onMount, setContext, untrack } from 'svelte';
+  import { onDestroy, onMount, setContext, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { api, BARE, openUrl, type Book, type Highlight, type Hit, type OpenBook, type Pos } from './lib/api';
+  import { api, BARE, hush, openUrl, speak, type Book, type Highlight, type Hit, type OpenBook, type Pos } from './lib/api';
   import type { Span } from './lib/anchors';
   import { assist, type Follow, type Moment, type Page, type Part, type Quote, type Range, type Settings } from './lib/assist';
   import { Conversation } from './lib/conversation.svelte';
@@ -269,6 +269,10 @@
           KeyE: () => about('explain'),
           KeyT: () => about('translate'),
           KeyA: () => about('ask'),
+          KeyR: () => {
+            const text = (active && marked) || selected || (view?.selectAtPointer() && selected);
+            if (text) say(text.text);
+          },
           KeyD: () => toggleChat(),
           KeyM: () => {
             if (active) active = { ...active, fresh: true };
@@ -440,6 +444,9 @@
     await navigator.clipboard.writeText(text.replace(/\s+/g, ' ').trim());
     toast.show('Copied');
   }
+
+  const say = (text: string) => void speak(text, open?.book.language ?? null).catch(failed);
+  onDestroy(hush);
 
   const STRIP = 'left:calc((100vw - var(--side)) / 2);bottom:10px;transform:translateX(-50%)';
   /** Menus and answers stay this far down, so that the panda fits above them. */
@@ -676,17 +683,18 @@
 
 {#if card}
   {#key card.key}
-    <Answer {card} {talk} {page} {strip} style={beside(card.box, cardTall)} bind:tall={cardTall} bind:thinking={cardThinking} {copy}
+    <Answer {card} {talk} {page} {strip} style={beside(card.box, cardTall)} bind:tall={cardTall} bind:thinking={cardThinking} {copy} {say}
       close={() => { card = null; view?.clearSelection(); }} chat={() => { card = null; chat = true; }} />
   {/key}
 {:else if selected}
   {const s = $derived(selected)}
-  <div class={['card menu', strip && 'strip']} role="toolbar" aria-label="Selected text" style={beside(s.box, hint.shown ? 304 : 252)}>
+  <div class={['card menu', strip && 'strip']} role="toolbar" aria-label="Selected text" style={beside(s.box, hint.shown ? 344 : 292)}>
     <button class="btn" onclick={() => highlight()}><span><i></i>Highlight</span><kbd>H</kbd></button>
     <button class="btn" onclick={() => highlight(BARE)}><span>Comment</span><kbd>M</kbd></button>
     <button class="btn" onclick={() => about('explain')}><span>Explain</span><kbd>E</kbd></button>
     <button class="btn" onclick={() => about('translate')}><span>Translate</span><kbd>T</kbd></button>
     <button class="btn" onclick={() => about('ask')}><span>Ask cho</span><kbd>A</kbd></button>
+    <button class="btn" onclick={() => say(s.text)}><span>Read aloud</span><kbd>R</kbd></button>
     <button class="btn" onclick={() => copy(s.text)}><span>Copy</span><kbd>⌘C</kbd></button>
     {#if hint.shown}<p class="hint mute">Double-click a word to translate only that word.</p>{/if}
   </div>
