@@ -20,6 +20,7 @@
   import Icon from './Icon.svelte';
   import Panda, { PANDA_RATIO, type Mood } from './Panda.svelte';
   import Note from './Note.svelte';
+  import Pencil from './Pencil.svelte';
 
   let { id, at, style, chosen, setStyle, library, allHighlights, vocabulary }: {
     id: string;
@@ -42,6 +43,10 @@
   /** The highlight whose window is open. A `fresh` one was just made, and its note takes the keys at once. */
   let active = $state.raw<{ id: string; box: Box; fresh?: boolean } | null>(null);
   let markTall = $state(0);
+  /** Counts how often the text took a new place. */
+  let drawn = $state(0);
+  /** Where notes are written in the margin, in window coordinates. */
+  let written = $state.raw<{ top: number; bottom: number }[]>([]);
   let panel = $state<'contents' | 'search' | 'style' | null>(null);
   let status = $state('Opening…');
   let back = $state.raw<Pos[]>([]);
@@ -131,6 +136,7 @@
     flushReading();
     shownFor = 0;
     place = next;
+    drawn++;
     active = null;
     if (moved) turned();
     if (moved) void api.setPosition(id, { section: next.section, offset: next.start }).catch(console.error);
@@ -450,6 +456,23 @@
     if (!place || place.margin === null) return STRIP;
     return `left:${place.margin + MARGIN_GAP}px;top:${topOf(box, tall)}px`;
   }
+  /** What a menu or an answer covers of the margin. The notes there make room for it. */
+  const covered = $derived.by(() => {
+    if (!place || strip) return null;
+    const [box, tall] = card ? [card.box, cardTall] : selected ? [selected.box, hint.shown ? 304 : 252] : active && marked ? [active.box, markTall] : [];
+    if (!box) return null;
+    const top = topOf(box, tall!);
+    return { top: top - (card ? 44 : 0), bottom: top + tall! };
+  });
+  /** Opens a note that was clicked in the margin, ready to be changed. */
+  function openNote(h: Highlight) {
+    const box = view?.boxOf(h);
+    if (!box) return;
+    view?.clearSelection();
+    card = moment = null;
+    active = { id: h.id, box, fresh: true };
+  }
+
   /** The panda rests in a 48px square, which ends above the menus. */
   const REST_TOP = 58;
   const strip = $derived(place?.margin === null);
@@ -469,7 +492,12 @@
       const above = size * PANDA_RATIO - (mood === 'open' ? 6 : 1);
       return { mood, size, style: `left:${left + 14}px;top:${topOf(card.box, cardTall) - above}px;width:${size}px;height:${size * PANDA_RATIO}px` };
     }
-    if (moment) return { mood, size, style: `left:${left - 8}px;top:${Math.max(56, (moment.box.top + moment.box.bottom) / 2 - 29)}px` };
+    if (moment) {
+      // It does not sit on what the reader wrote. Then it only wakes up where it rests.
+      const top = Math.max(56, (moment.box.top + moment.box.bottom) / 2 - 29);
+      const busy = written.some((w) => w.top < top + 58 && w.bottom > top);
+      return { mood, size, style: `left:${left - 8}px;top:${busy ? REST_TOP - 5 : top}px` };
+    }
     return { mood, size, style: `left:${left - 3}px;top:${REST_TOP}px` };
   });
   /** Changes when the panda takes another place, where it rises. */
@@ -511,6 +539,7 @@
       active = { id: hid, box };
       card = moment = null;
     },
+    drawn: () => void drawn++,
     link: (href: string, section: number) => void follow(href, section).catch(failed),
     key: onKey,
     forward,
@@ -668,6 +697,12 @@
       <button class="btn" onclick={() => { panel = null; check = 'offer'; }}>Check doubtful pages with Claude…</button>
     {/if}
   </div>
+{/if}
+
+{#if view && !status}
+  {#key view}
+    <Pencil {view} notes={highlights} {drawn} margin={place?.margin ?? null} top={settings?.charm === false ? 4 : REST_TOP - 6} editing={active?.id ?? null} {covered} bind:written open={openNote} />
+  {/key}
 {/if}
 
 {#if open?.book.reflowed && settings && !status}

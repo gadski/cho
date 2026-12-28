@@ -11,6 +11,22 @@ export type Shown = Style & { theme: Theme };
 /** A box in window coordinates. */
 export interface Box { left: number; top: number; right: number; bottom: number }
 
+/** A piece of one line of text, on the sheet for notes. */
+export interface Line {
+  left: number; right: number;
+  /** About where the letters stand, and half the height of a small letter above it. */
+  base: number; middle: number;
+  /** Where the text of the whole line ends. An arrow from the margin comes this far. Infinity when other text is in its way. */
+  edge: number;
+}
+
+/** The lines of a passage that are on screen, from the top. */
+export interface Passage {
+  lines: Line[];
+  /** The passage begins here, and not on a page before. */
+  begins: boolean;
+}
+
 /** A piece of text and the section it is in. */
 export interface Spot extends Span { section: number }
 
@@ -36,12 +52,20 @@ export interface ViewEvents {
   select(selected: Selected | null): void;
   highlight(id: string, box: Box): void;
   link(href: string, section: number): void;
+  /** Text was drawn or changed its place, so what is written beside it must follow. */
+  drawn(): void;
   key(event: KeyboardEvent): void;
   /** Asked before moving forward a page. True keeps the page, because something else is shown. */
   forward(): boolean;
 }
 
 export interface BookView {
+  /** Lies over the text and moves with it. The reader's notes are written on it. */
+  readonly sheet: HTMLElement;
+  /** The free height of the sheet, or null when it goes on for the whole book. */
+  readonly room: number | null;
+  /** Where a passage is on the sheet, or null when it is not drawn. */
+  passage(at: Spot): Passage | null;
   goTo(pos: Pos, flash?: Span): Promise<void>;
   next(): void;
   prev(): void;
@@ -86,8 +110,50 @@ export function paint(win: Window, layers: Layer[], all: Highlight[], asked: Spo
     .flatMap(({ map, section }) => spots.filter((s) => s.section === section).map((s) => map.range(s)))
     .filter((r) => r !== null);
   show(w, 'cho-ask', find(asked ? [asked] : []));
-  show(w, 'cho-comment', find(all.filter((h) => h.color === BARE)));
   show(w, 'cho-mark', find(all.filter((h) => h.color !== BARE)), 1); // A saved sentence stays yellow while cho talks about it.
+}
+
+export function makeSheet(): HTMLElement {
+  const sheet = document.createElement('div');
+  sheet.className = 'sheet';
+  return sheet;
+}
+
+/** The boxes of the letters only. A range that holds a whole paragraph would also give the box of that paragraph. */
+export function letterBoxes(range: Range): DOMRect[] {
+  const doc = range.startContainer.ownerDocument!;
+  const walker = doc.createTreeWalker(range.commonAncestorContainer, 4 /* SHOW_TEXT */);
+  const boxes: DOMRect[] = [];
+  for (let node: Node | null = walker.currentNode; node; node = walker.nextNode()) {
+    if (node.nodeType !== 3 || !range.intersectsNode(node)) continue;
+    const part = doc.createRange();
+    part.setStart(node, node === range.startContainer ? range.startOffset : 0);
+    part.setEnd(node, node === range.endContainer ? range.endOffset : (node as Text).data.length);
+    boxes.push(...[...part.getClientRects()].filter((r) => r.width > 0.5 && r.height > 0));
+  }
+  return boxes;
+}
+
+/** Joins the boxes of words into lines. Raised numbers and bold words have boxes of their own height. */
+export function toLines(boxes: Box[], origin: { x: number; y: number } = { x: 0, y: 0 }): (Line & Box)[] {
+  const lines: Box[] = [];
+  for (const { left, top, right, bottom } of boxes) {
+    const middle = (top + bottom) / 2;
+    const last = lines.at(-1);
+    const same = last && ((middle > last.top && middle < last.bottom) || ((last.top + last.bottom) / 2 > top && (last.top + last.bottom) / 2 < bottom));
+    // Two columns stand side by side, but no word stands so far from the next one.
+    if (last && same && left < last.right + 60 && left > last.left - 60) {
+      const taller = bottom - top > last.bottom - last.top;
+      last.left = Math.min(last.left, left);
+      last.right = Math.max(last.right, right);
+      if (taller) [last.top, last.bottom] = [top, bottom];
+    } else lines.push({ left, top, right, bottom });
+  }
+  return lines.map((l) => {
+    const [left, right, top, bottom] = [l.left - origin.x, l.right - origin.x, l.top - origin.y, l.bottom - origin.y];
+    const tall = bottom - top;
+    return { left, right, top, bottom, base: top + tall * 0.77, middle: top + tall * 0.58, edge: right };
+  });
 }
 
 /** The box around a range, moved by where its document sits in the window. */

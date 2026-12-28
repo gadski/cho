@@ -3,7 +3,7 @@ import { TextMap, type Span } from './anchors';
 import { api, type Highlight, type OpenBook, type Pos, type Section } from './api';
 import { BOOK_FONT, BOOK_FONT_FACES, placeColumn, SIZES, themeCss } from './design';
 import { blockSpan, Pointer } from './pointer';
-import { boxOf, flash, paint, type BookView, type Shown, type Spot, type ViewEvents } from './view';
+import { boxOf, flash, letterBoxes, makeSheet, paint, toLines, type BookView, type Passage, type Shown, type Spot, type ViewEvents } from './view';
 
 const GAP = 64;
 const TOP = 20;
@@ -16,6 +16,7 @@ interface Loaded {
 type Target = { offset: number } | 'end';
 
 export class EpubView implements BookView {
+  readonly sheet = makeSheet();
   private current: Loaded | null = null;
   private highlights: Highlight[];
   private marked: Spot | null = null;
@@ -38,6 +39,8 @@ export class EpubView implements BookView {
     private events: ViewEvents,
   ) {
     this.highlights = book.highlights;
+    host.append(this.sheet);
+    this.sheet.addEventListener('wheel', (e) => this.wheel(e), { passive: true });
     this.resizer = new ResizeObserver(() => this.relayout());
     this.resizer.observe(host);
   }
@@ -84,6 +87,29 @@ export class EpubView implements BookView {
   boxOf(at: Spot) {
     const c = this.current;
     return c?.section === at.section ? boxOf(c.map.range(at), this.host.getBoundingClientRect()) : null;
+  }
+
+  get room() {
+    return this.host.clientHeight - BOTTOM;
+  }
+
+  passage(at: Spot): Passage | null {
+    const c = this.current;
+    const range = c?.section === at.section ? c.map.range(at) : null;
+    if (!c || !range) return null;
+    const { left } = c.flow.parentElement!.getBoundingClientRect();
+    const right = left + this.pitch - GAP;
+    // The other pages stand beside this one, out of sight.
+    const here = letterBoxes(range).filter((r) => r.left < right && r.right > left);
+    if (!here.length) return null;
+    const lines = toLines(here);
+    // All lines may be full, except the last one: it can be the end of a paragraph.
+    const next = c.map.rect(at.end);
+    lines.forEach((line, i) => {
+      if (i < lines.length - 1 || (next && next.left > line.left && next.left < right && next.top < line.bottom && next.bottom > line.top)) line.edge = right;
+    });
+    const first = c.map.rect(at.start);
+    return { lines, begins: !!first && first.left >= left - 2 && first.left < right };
   }
 
   mark(at: Spot | null) {
@@ -206,7 +232,6 @@ ${this.style.theme === 'dark' ? '#cho-flow img.ink { filter: invert(.86) hue-rot
 #cho-flow a[href] { color: var(--blue) !important; cursor: pointer; }
 ::selection { background: var(--tint); }
 ::highlight(cho-mark) { background-color: var(--mark); color: var(--mark-ink); }
-::highlight(cho-comment) { text-decoration: underline dotted 2px var(--mute); }
 ::highlight(cho-ask) { background-color: var(--tint); }
 ::highlight(cho-flash) { background-color: var(--blue); color: var(--on-blue); }`;
   }

@@ -2,24 +2,25 @@
 // both read these values, so changing one changes it everywhere.
 import literata from '@fontsource-variable/literata/opsz.css?inline';
 import literataItalic from '@fontsource-variable/literata/opsz-italic.css?inline';
+import caveat from '@fontsource-variable/caveat/wght.css?inline';
 import golos from '@fontsource-variable/golos-text/wght.css?inline';
 
 export const THEMES = {
   light: {
     page: '#F7F8F6', desk: '#ECEFED', card: '#FFFFFF', ink: '#1C2028', mute: '#596070',
-    line: '#DADEDD', 'line-strong': '#BCC2C6', mark: '#FFE066', 'mark-ink': '#1C2028',
+    line: '#DADEDD', 'line-strong': '#BCC2C6', mark: '#FFE066', 'mark-ink': '#1C2028', pencil: '#3F434D',
     blue: '#2F43C8', 'on-blue': '#FFFFFF', tint: '#E6EAFB',
     'panda-dark': '#1C2028', 'panda-face': '#FFFFFF', 'panda-leaf': '#4F8F45',
   },
   sepia: {
     page: '#F1E7D3', desk: '#E7DBC3', card: '#FAF3E4', ink: '#33291C', mute: '#6A5A43',
-    line: '#DCCDB0', 'line-strong': '#BBA988', mark: '#F7CF52', 'mark-ink': '#2A2114',
+    line: '#DCCDB0', 'line-strong': '#BBA988', mark: '#F7CF52', 'mark-ink': '#2A2114', pencil: '#4A4136',
     blue: '#2C3FA8', 'on-blue': '#FFFFFF', tint: '#DFDDE3',
     'panda-dark': '#33291C', 'panda-face': '#FFFBF0', 'panda-leaf': '#5C8A3C',
   },
   dark: {
     page: '#15171C', desk: '#101216', card: '#1D2027', ink: '#D3D6DC', mute: '#989FAD',
-    line: '#2B2F38', 'line-strong': '#454B57', mark: '#5E5010', 'mark-ink': '#FFF1B8',
+    line: '#2B2F38', 'line-strong': '#454B57', mark: '#5E5010', 'mark-ink': '#FFF1B8', pencil: '#C3C7D0',
     blue: '#A9B5FF', 'on-blue': '#12141A', tint: '#232946',
     'panda-dark': '#626C80', 'panda-face': '#ECEEF4', 'panda-leaf': '#7DB870',
   },
@@ -43,11 +44,13 @@ export const MARGIN = MARGIN_GAP + 316 + 58;
 
 export const BOOK_FONT = '"Literata Variable", Georgia, serif';
 export const UI_FONT = '"Golos Text Variable", system-ui, sans-serif';
+/** What the reader writes in the book. */
+export const HAND_FONT = '"Caveat Variable", "Bradley Hand", cursive';
 export const BOOK_FONT_FACES = literata + literataItalic;
 
 export function themeCss(theme: Theme): string {
   const vars = Object.entries(THEMES[theme]).map(([name, value]) => `--${name}: ${value};`);
-  return `:root { ${vars.join(' ')} --book-font: ${BOOK_FONT}; --ui-font: ${UI_FONT}; color-scheme: ${theme === 'dark' ? 'dark' : 'light'}; }`;
+  return `:root { ${vars.join(' ')} --book-font: ${BOOK_FONT}; --ui-font: ${UI_FONT}; --hand-font: ${HAND_FONT}; color-scheme: ${theme === 'dark' ? 'dark' : 'light'}; }`;
 }
 
 /** Puts the fonts and the theme into the app's own page. */
@@ -55,7 +58,7 @@ export function applyTheme(theme: Theme) {
   let el = document.getElementById('cho-theme');
   if (!el) {
     const fonts = document.createElement('style');
-    fonts.textContent = BOOK_FONT_FACES + golos;
+    fonts.textContent = BOOK_FONT_FACES + golos + caveat;
     el = document.createElement('style');
     el.id = 'cho-theme';
     document.head.append(fonts, el);

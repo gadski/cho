@@ -59,7 +59,9 @@ export class Pointer {
     this.stop.abort();
   }
 
-  private inBook = (target: EventTarget | null) => this.o.root.contains(target as Node | null);
+  /** Notes lie over the page but take their own clicks. */
+  private inBook = (target: EventTarget | null) =>
+    this.o.root.contains(target as Node | null) && !(target as Element).closest?.('.sheet');
 
   private click(e: MouseEvent) {
     const target = e.target as Element;
