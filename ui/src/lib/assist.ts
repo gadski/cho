@@ -18,9 +18,12 @@ export interface Message {
 export type Provider = 'claude_code' | 'api';
 /** A translated word or short phrase. Its sentence is `before`, the word, `after`, or unknown. */
 export interface Word extends Omit<Quote, 'text'> {
-  id: string; book: string; bookTitle: string; chapter: string | null;
+  id: string; book: string; bookTitle: string; bookLanguage: string | null; chapter: string | null;
   word: string; translation: string; note: string; before: string; after: string;
 }
+/** What the dictionaries of the Mac say about a word. Without a source, none has it. */
+export interface Meaning { word: string; source: string | null; entries: Entry[] }
+export interface Entry { headword: string; pronunciation: string | null; groups: { part: string; senses: string[] }[] }
 export interface Settings { provider: Provider; model: string; translateTo: string; explainIn: string; charm: boolean; prepare: boolean }
 interface Window5h { utilization: number; resetsAt: number }
 export interface Status {
@@ -100,6 +103,8 @@ export const assist = {
   passage: (p: { book: string; task: 'explain' | 'translate'; section: number; start: number; end: number; page: Page; job: string }, on: On) =>
     call<{ text: string; stopped: boolean; /** It is in the vocabulary now. */ word?: boolean }>('passage', p, on),
 
+  /** Null if the passage is no word or short phrase. */
+  define: (p: { book: string; section: number; start: number; end: number }) => call<Meaning | null>('words.define', p),
   words: (query = '') => call<Word[]>('words.list', { query }),
   removeWord: (id: string) => call<null>('words.remove', { id }),
   restoreWord: (id: string) => call<null>('words.restore', { id }),

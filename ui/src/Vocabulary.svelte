@@ -1,9 +1,11 @@
 <script lang="ts">
-  import { saveText } from './lib/api';
+  import { onDestroy } from 'svelte';
+  import { hush, saveText, speak } from './lib/api';
   import { assist, explainProblem, type Word } from './lib/assist';
   import { toast } from './lib/toast.svelte';
   import Icon from './Icon.svelte';
 
+  onDestroy(hush);
   let { only, open }: { only: string | null; open: (w: Word) => void } = $props();
 
   let query = $state('');
@@ -62,7 +64,7 @@
     <div class="scroll">
       {#each shown as w (w.id)}
         <article>
-          <h2><span>{w.word}</span><span class="translation">{w.translation}</span></h2>
+          <h2><span>{w.word}<button class="btn icon" aria-label={`Say ${w.word}`} title="Say it" onclick={() => void speak(w.word, w.bookLanguage).catch(failed)}><Icon name="speak" /></button></span><span class="translation">{w.translation}</span></h2>
           {#if w.before || w.after}<p class="sentence">{w.before}<b>{w.word}</b>{w.after}</p>{/if}
           {#if w.note}<p class="note">{w.note}</p>{/if}
           <div class="foot mute">
@@ -94,6 +96,7 @@
   article { max-width: 740px; display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
   h2, p { user-select: text; -webkit-user-select: text; }
   h2 { font: 500 22px/30px var(--book-font); display: flex; flex-wrap: wrap; column-gap: 18px; }
+  h2 .btn { width: 30px; min-height: 30px; margin-left: 4px; vertical-align: 2px; color: var(--mute); }
   .translation { color: var(--blue); }
   .sentence { font: 400 17px/27px var(--book-font); }
   .sentence b { font-weight: inherit; background: color-mix(in srgb, var(--blue) 15%, transparent); border-radius: 3px; padding: 1px 0; }
