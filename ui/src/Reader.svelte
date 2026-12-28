@@ -463,10 +463,12 @@
     if (!place || place.margin === null) return STRIP;
     return `left:${place.margin + MARGIN_GAP}px;top:${topOf(box, tall)}px`;
   }
+  /** The height of the menu for selected text: 40px for each row, and the hint under them. */
+  const menuTall = $derived(hint.shown ? 350 : 292);
   /** What a menu or an answer covers of the margin. The notes there make room for it. */
   const covered = $derived.by(() => {
     if (!place || strip) return null;
-    const [box, tall] = card ? [card.box, cardTall] : selected ? [selected.box, hint.shown ? 304 : 252] : active && marked ? [active.box, markTall] : [];
+    const [box, tall] = card ? [card.box, cardTall] : selected ? [selected.box, menuTall] : active && marked ? [active.box, markTall] : [];
     if (!box) return null;
     const top = topOf(box, tall!);
     return { top: top - (card ? 44 : 0), bottom: top + tall! };
@@ -723,7 +725,7 @@
   {/key}
 {:else if selected}
   {const s = $derived(selected)}
-  <div class={['card menu', strip && 'strip']} role="toolbar" aria-label="Selected text" style={beside(s.box, hint.shown ? 344 : 292)}>
+  <div class={['card menu', strip && 'strip']} role="toolbar" aria-label="Selected text" style={beside(s.box, menuTall)}>
     <button class="btn" onclick={() => highlight()}><span><i></i>Highlight</span><kbd>H</kbd></button>
     <button class="btn" onclick={() => highlight(BARE)}><span>Comment</span><kbd>M</kbd></button>
     <button class="btn" onclick={() => about('explain')}><span>Explain</span><kbd>E</kbd></button>
