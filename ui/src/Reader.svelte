@@ -90,7 +90,7 @@
   let check = $state<CheckState>('none');
   let checking = $state('');
   const marked = $derived(highlights.find((h) => h.id === active?.id));
-  /** The same, if it has a passage to explain or to read aloud. */
+  /** The same, if it has a passage to explain. */
   const passage = $derived(marked && !onPage(marked) ? marked : undefined);
   const chapter = $derived.by(() => {
     if (!open || !place) return null;
