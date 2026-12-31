@@ -1,12 +1,11 @@
 // Shows one EPUB section at a time in an iframe, split into pages with CSS columns.
 import { TextMap, type Span } from './anchors';
 import { api, type Highlight, type OpenBook, type Pos, type Section } from './api';
-import { BOOK_FONT, BOOK_FONT_FACES, placeColumn, SIZES, themeCss } from './design';
+import { BOOK_FONT, BOOK_FONT_FACES, LANE, placeColumn, SIZES, themeCss } from './design';
 import { blockSpan, Pointer } from './pointer';
 import { boxOf, flash, letterBoxes, makeSheet, paint, toLines, type BookView, type Passage, type Shown, type Spot, type ViewEvents } from './view';
 
 const GAP = 64;
-const TOP = 20;
 const BOTTOM = 8;
 
 interface Loaded {
@@ -246,8 +245,8 @@ ${this.style.theme === 'dark' ? '#cho-flow img.ink { filter: invert(.86) hue-rot
     const { left, column, margin } = placeColumn(width, SIZES[this.style.size].column);
     this.margin = margin ? left + column : null;
     this.pitch = column + GAP;
-    const page = height - TOP - BOTTOM;
-    c.flow.parentElement!.style.cssText = `left:${left}px;top:${TOP}px;width:${column}px;height:${page}px;--page-height:${page}px`;
+    const page = height - LANE - BOTTOM;
+    c.flow.parentElement!.style.cssText = `left:${left}px;top:${LANE}px;width:${column}px;height:${page}px;--page-height:${page}px`;
     c.flow.style.width = c.flow.style.columnWidth = `${column}px`;
     this.pages = Math.max(1, Math.round((c.flow.scrollWidth + GAP) / this.pitch));
   }

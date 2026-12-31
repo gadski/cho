@@ -139,7 +139,8 @@ Rules that are easy to break:
 - A book without contents gets questions but no main points or quiz, because its parts are cut at arbitrary places.
 - A PDF scrolls, so its chapter end does not take over the page. The footer offers it once the next chapter begins.
 - The charm speaks at most twice a chapter, once if its comments go unopened (`chapters.rs`, `ui/src/lib/charm.ts`).
-- The sleeping panda moves for a few seconds at a time and never loops (`ui/src/lib/idle.ts`). Between moves nothing is animated, and with Reduce Motion it never moves.
+- The panda lives on a strip between the buttons and the text, which `LANE` in `design.ts` keeps free. `ui/src/lib/roam.ts` says what it does, `Roam.svelte` plays it and `Cho.svelte` draws it.
+  It sits still while anything is open, while the window is hidden, after four minutes on one page, and always with Reduce Motion.
 - The API key goes in through `key.set` and never comes back out. Only its last four characters do. Never log it.
 - The API refuses a conversation whose past was changed, so `api::Talk` only adds to it.
 - Changing the provider or the model starts new conversations. The chat's messages are ours, so it goes on.

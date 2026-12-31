@@ -6,7 +6,6 @@
   import { assist, type Follow, type Moment, type Page, type Part, type Quote, type Range, type Settings } from './lib/assist';
   import { Conversation } from './lib/conversation.svelte';
   import { charm } from './lib/charm';
-  import { idle, type Move } from './lib/idle';
   import { MARGIN_GAP, THEMES, type Size, type Theme } from './lib/design';
   import type { BookView, Box, Place, Selected, Shown, Spot, Style } from './lib/view';
   import { deleteWithUndo, minutesLeft } from './lib/actions';
@@ -19,6 +18,7 @@
   import Chat from './Chat.svelte';
   import Icon from './Icon.svelte';
   import Panda, { PANDA_RATIO, type Mood } from './Panda.svelte';
+  import Roam from './Roam.svelte';
   import Note from './Note.svelte';
   import Pencil from './Pencil.svelte';
 
@@ -482,45 +482,37 @@
     active = { id: h.id, box, fresh: true };
   }
 
-  /** The panda rests in a 48px square, which ends above the menus. */
-  const REST_TOP = 58;
+  /** The highest place for a comment. The reader's notes begin under it. */
+  const COMMENT_TOP = 53;
   const strip = $derived(place?.margin === null);
 
   /** A wide window makes room for the chat. A narrow one lets it cover the page. */
   const side = $derived(chat && width >= 900 ? 392 : 0);
 
-  /** The panda rests at the top of the margin with its chin on the first line, and sits by its sentence or on the edge of the open card. */
+  /** The panda leaves its strip to sit by a sentence or on the edge of the open card. */
   const panda = $derived.by((): { mood: Mood; size: number; style: string } => {
-    const mood: Mood = card ? (cardThinking ? 'thinking' : 'open') : moment ? 'comment' : 'rest';
-    const size = { rest: 38, comment: 34, thinking: 30, open: 44 }[mood];
-    if (!place) return { mood, size, style: '' };
-    if (place.margin === null) return { mood, size, style: `left:${width - side - (moment ? 66 : 61)}px;top:${moment ? 56 : REST_TOP}px` };
+    const mood: Mood = card ? (cardThinking ? 'thinking' : 'open') : 'comment';
+    const size = { comment: 34, thinking: 30, open: 44 }[mood];
+    if (!place || !(card || moment)) return { mood, size, style: '' };
+    if (place.margin === null) return { mood, size, style: `left:${width - side - 66}px;top:56px` };
     const left = place.margin + MARGIN_GAP;
     if (card) {
       // The paws hang over the edge. Without them the chin rests on it.
       const above = size * PANDA_RATIO - (mood === 'open' ? 6 : 1);
       return { mood, size, style: `left:${left + 14}px;top:${topOf(card.box, cardTall) - above}px;width:${size}px;height:${size * PANDA_RATIO}px` };
     }
-    if (moment) {
-      // It does not sit on what the reader wrote. Then it only wakes up where it rests.
-      const top = Math.max(56, (moment.box.top + moment.box.bottom) / 2 - 29);
-      const busy = written.some((w) => w.top < top + 58 && w.bottom > top);
-      return { mood, size, style: `left:${left - 8}px;top:${busy ? REST_TOP - 5 : top}px` };
-    }
-    return { mood, size, style: `left:${left - 3}px;top:${REST_TOP}px` };
+    // It does not sit on what the reader wrote. Then it waits at the top of the margin.
+    const top = Math.max(56, (moment!.box.top + moment!.box.bottom) / 2 - 29);
+    const busy = written.some((w) => w.top < top + 58 && w.bottom > top);
+    return { mood, size, style: `left:${left - 8}px;top:${busy ? COMMENT_TOP : top}px` };
   });
   /** Changes when the panda takes another place, where it rises. */
   const perch = $derived(`${side} ${card ? card.key : moment ? `${moment.part}.${moment.moment.index}` : ''}`);
 
   /** A PDF page that is zoomed in leaves no place that is free of text. */
   const homeless = $derived(!!place && strip && !place.gutter);
-  const asleep = $derived(!!settings?.charm && !status && !homeless && panda.mood === 'rest' && !chat && !panel && !selected && !active && !end?.open);
-  let move = $state<Move | null>(null);
-  const spot = $derived(place && `${place.section} ${place.start}`);
-  $effect(() => {
-    void spot; // Each page starts with a pause, so nothing moves while the reader flips.
-    if (asleep) return idle((next) => (move = next));
-  });
+  /** Where the panda is on its strip. */
+  let roamed = $state(120);
 
   // ---- Life cycle -----------------------------------------------------------------------
 
@@ -626,7 +618,7 @@
   </div>
 
   <div class="page">
-    <div class="host" bind:this={host}></div>
+    <div class={['host', printed && settings?.charm && 'low']} bind:this={host}></div>
     {#if status}<p class="status mute">{status}</p>{/if}
     {@render turn('left', 'Previous page', !place || place.first, () => view?.prev())}
     {@render turn('right', endsChapter ? 'Main points and quiz' : 'Next page', !place || (place.last && !endsChapter), () => view?.next())}
@@ -710,7 +702,7 @@
 
 {#if view && !status}
   {#key view}
-    <Pencil {view} notes={highlights} {drawn} margin={place?.margin ?? null} top={settings?.charm === false ? 4 : REST_TOP - 6} editing={active?.id ?? null} {covered} bind:written open={openNote} />
+    <Pencil {view} notes={highlights} {drawn} margin={place?.margin ?? null} top={settings?.charm === false ? 4 : COMMENT_TOP - 1} editing={active?.id ?? null} {covered} bind:written open={openNote} />
   {/key}
 {/if}
 
@@ -752,10 +744,12 @@
   </div>
 {/if}
 
-{#if settings?.charm && place && !status && !homeless && !(chat && strip) && !(card && strip)}
+{#if settings?.charm && place && !status && !card && !moment}
+  {#if side || !chat}<Roam width={width - side} calm={chat || !!(panel || selected || active || end?.open)} page={`${place.section} ${place.start}`} onclick={toggleChat} bind:x={roamed} />{/if}
+{:else if settings?.charm && place && !status && !homeless && !(chat && strip) && !(card && strip)}
   <button class={['charm', panda.mood]} style={panda.style}
     aria-label={moment ? 'cho has a comment on this page' : 'Discuss the book'} onclick={touchCharm}>
-    {#key perch}<span><Panda mood={panda.mood} size={panda.size} twitch={panda.mood === 'comment'} {move} /></span>{/key}
+    {#key perch}<span><Panda mood={panda.mood} size={panda.size} twitch={panda.mood === 'comment'} /></span>{/key}
   </button>
 {/if}
 
@@ -783,6 +777,8 @@
   .aa { font: 500 18px/20px var(--book-font); }
   .page { flex: 1; position: relative; min-height: 0; }
   .host { position: absolute; inset: 0; }
+  /* Original pages scroll, and would pass under the panda. */
+  .host.low { top: 28px; }
   .host :global(iframe) { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
   .status { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
   /* Opaque, because a PDF that is zoomed in runs under the arrows. */
@@ -834,8 +830,6 @@
   .charm { position: fixed; z-index: 7; width: 58px; height: 58px; padding: 0; border: 0; border-radius: 50%; background: none; }
   .charm span { width: 100%; height: 100%; display: grid; place-items: center; border-radius: 50%; animation: pop 0.45s cubic-bezier(0.3, 0.9, 0.4, 1); }
   .charm.comment span { background: var(--tint); }
-  .charm.rest { width: 48px; height: 48px; opacity: 0.75; }
-  .charm.rest:hover { opacity: 1; }
   @keyframes pop { from { transform: translateY(14px) scaleY(0.4); opacity: 0; } }
   .strip { flex-flow: row wrap; width: max-content; max-width: calc(100vw - var(--side) - 24px); }
   .strip .hint { flex: 1 0 100%; }

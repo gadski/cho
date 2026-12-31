@@ -39,6 +39,8 @@ export type Size = keyof typeof SIZES;
 export const MARGIN_GAP = 28;
 /** Room at each side of the window for the arrow that turns the page. */
 export const EDGE = 72;
+/** The text begins this far under the bar. cho walks there, between the buttons and the text. */
+export const LANE = 28;
 /** Free space to the right of the text: the gap, a card of 316px, and the arrow with its 14px from the window. */
 export const MARGIN = MARGIN_GAP + 316 + 58;
 
