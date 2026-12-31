@@ -1,9 +1,8 @@
 <script lang="ts">
   import type { Meaning } from './lib/assist';
   import { shorten } from './lib/meaning';
-  import Icon from './Icon.svelte';
 
-  let { meaning, few, say }: { meaning: Meaning; /** Senses shown at first. */ few: number; say: (text: string) => void } = $props();
+  let { meaning, few }: { meaning: Meaning; /** Senses shown at first. */ few: number } = $props();
 
   let all = $state(false);
   const short = $derived(shorten(meaning.entries, few));
@@ -11,7 +10,7 @@
 </script>
 
 <section aria-label="Dictionary">
-  <h2>{meaning.word}<button class="btn icon" aria-label={`Say ${meaning.word}`} title="Say it" onclick={() => say(meaning.word)}><Icon name="speak" /></button></h2>
+  <h2>{meaning.word}</h2>
   {#each entries as e, i (i)}
     <div>
       {#if e.pronunciation || e.headword !== meaning.word}
@@ -31,8 +30,7 @@
 
 <style>
   section { display: flex; flex-direction: column; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line); user-select: text; -webkit-user-select: text; overflow-wrap: anywhere; }
-  h2 { font: 500 22px/30px var(--book-font); display: flex; align-items: center; gap: 4px; }
-  h2 .btn { width: 30px; min-height: 30px; color: var(--blue); }
+  h2 { font: 500 22px/30px var(--book-font); }
   div { display: flex; flex-direction: column; gap: 3px; }
   div > .mute { display: flex; flex-wrap: wrap; gap: 0 10px; }
   div b { font: 500 16px/23px var(--book-font); color: var(--ink); }

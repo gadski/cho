@@ -7,7 +7,7 @@ interface in the system web view. The two speak through one function.
 | --- | --- |
 | `crates/core` | Import, text extraction, search, position, what was read, highlights. SQLite. No interface code. |
 | `crates/ai` | The assistant: explains, translates, talks about the book, prepares chapters. Runs Claude Code. |
-| `src-tauri` | The Mac app: windows, dialogs, updates, reading aloud (`speech.rs`), files opened from Finder, the `book://` scheme. |
+| `src-tauri` | The Mac app: windows, dialogs, updates, files opened from Finder, the `book://` scheme. |
 | `crates/dev-bridge` | Serves the core over `127.0.0.1` so the interface also runs in a plain browser. Development only. |
 | `ui` | Svelte and TypeScript. `ui/src/lib/design.ts` holds every colour, size, margin and font. |
 

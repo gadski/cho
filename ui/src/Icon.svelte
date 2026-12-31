@@ -10,7 +10,6 @@
     pencil: 'M4 20l1-4.500L16 4.500l3.500 3.500L8.500 19zM13.500 7l3.500 3.500',
     send: 'M12 19V5M6 11l6-6 6 6',
     sliders: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',
-  speak: 'M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM15.500 9a4.200 4.200 0 0 1 0 6M18 6.500a7.800 7.800 0 0 1 0 11',
     back: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',
   };
   export type IconName = keyof typeof PATHS;

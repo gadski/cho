@@ -34,7 +34,6 @@ pub struct Entry {
     pub id: String,
     pub book: String,
     pub book_title: String,
-    pub book_language: Option<String>,
     pub author: String,
     pub chapter: Option<String>,
     pub section: usize,
@@ -170,7 +169,7 @@ impl Assistant {
             let (translation, note) = split(&w.answer);
             let chapter = chapter_at(chapters, Pos { section: w.section, offset: w.start }).map(|c| c.title.clone());
             let entry = Entry {
-                id: w.id, book: w.book, book_title: info.title.clone(), book_language: info.language.clone(), author: info.author.clone(), chapter,
+                id: w.id, book: w.book, book_title: info.title.clone(), author: info.author.clone(), chapter,
                 section: w.section, start: w.start, end: w.end,
                 word: w.word, translation, note, before: w.before, after: w.after, day,
             };
@@ -317,7 +316,7 @@ mod tests {
 
     fn word() -> Entry {
         Entry {
-            id: "1f".into(), book: "b".into(), book_title: "Mind, Body & \"Soul\"".into(), book_language: None, author: "A. Writer".into(), chapter: None,
+            id: "1f".into(), book: "b".into(), book_title: "Mind, Body & \"Soul\"".into(), author: "A. Writer".into(), chapter: None,
             section: 0, start: 0, end: 0, word: "bank".into(), translation: "берег".into(), note: "О реке, а не о деньгах.".into(),
             before: "-We sat on the <left> ".into(), after: ", and \"ate\".".into(), day: "2026-12-31".into(),
         }
