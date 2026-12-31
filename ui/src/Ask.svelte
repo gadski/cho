@@ -23,7 +23,7 @@
   {#if busy && stop}
     <button class="btn icon outline" aria-label="Stop" title="Stop" onclick={stop}><i></i></button>
   {:else}
-    <button class="btn icon primary" aria-label="Send" disabled={busy || !value.trim()} onclick={send}><Icon name="send" /></button>
+    <button class="btn icon primary" aria-label="Send" disabled={busy || !value.trim()} onclick={() => send()}><Icon name="send" /></button>
   {/if}
 </div>
 
