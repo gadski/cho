@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api, onIncomingBooks, pickBooks, type Book, type Pos } from './lib/api';
+  import { api, onIncomingBooks, onPage, pickBooks, type Book, type Pos } from './lib/api';
   import type { Span } from './lib/anchors';
   import type { Spot } from './lib/view';
   import { applyTheme } from './lib/design';
@@ -17,7 +17,7 @@
     | { name: 'library' }
     /** `reading` is the book to go back to, when the list was opened from its page. */
     | { name: 'highlights' | 'vocabulary'; reading?: Book }
-    | { name: 'reader'; book: string; at?: { pos: Pos; mark: Span } };
+    | { name: 'reader'; book: string; at?: { pos: Pos; mark?: Span } };
 
   let screen = $state.raw<Screen>({ name: 'library' });
   /** Stays the same while the reader looks from one list to the other. */
@@ -76,11 +76,11 @@
   }
 
   /** Shows a highlight or a word where it is in its book. */
-  function openPlace(h: Spot & { book: string }) {
+  function openPlace(h: Spot & { book: string; color?: string }) {
     void show({
       name: 'reader',
       book: h.book,
-      at: { pos: { section: h.section, offset: h.start }, mark: { start: h.start, end: h.end } },
+      at: { pos: { section: h.section, offset: h.start }, mark: h.color && onPage({ color: h.color }) ? undefined : { start: h.start, end: h.end } },
     });
   }
 

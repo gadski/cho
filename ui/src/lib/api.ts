@@ -17,10 +17,13 @@ export interface Book {
 export interface SectionInfo { path: string; len: number; main: boolean }
 export interface Chapter { index: number; depth: number; title: string; start: Pos; end: Pos; kind: 'body' | 'front' | 'back' | 'notes' }
 export const BARE = 'none';
+export type Side = 'left' | 'right';
+/** The margin that a note on the page is in, or null for a highlight or comment, which has a passage. */
+export const onPage = (h: { color: string }): Side | null => (h.color === 'page-left' ? 'left' : h.color === 'page-right' ? 'right' : null);
 export interface Highlight {
   id: string; book: string; bookTitle: string; section: number; start: number; end: number;
   text: string; chapter: string | null; note: string; createdAt: number;
-  /** `BARE` for a comment that leaves the passage without colour. */
+  /** `BARE` for a comment that leaves the passage without colour, `page-left` or `page-right` for a note on the page. */
   color: string;
 }
 export interface Hit {

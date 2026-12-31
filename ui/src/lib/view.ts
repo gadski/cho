@@ -1,6 +1,6 @@
 // What the reader needs from a book view. EPUB and PDF each implement it.
 import type { Places, Span } from './anchors';
-import { BARE, type Highlight, type Pos } from './api';
+import { BARE, onPage, type Highlight, type Pos, type Side } from './api';
 import type { Size, Theme } from './design';
 
 export interface Style { theme: Theme | 'system'; size: Size; zoom: number }
@@ -55,6 +55,8 @@ export interface ViewEvents {
   place(place: Place, moved: boolean): void;
   select(selected: Selected | null): void;
   highlight(id: string, box: Box): void;
+  /** A double click in an empty margin, at a height in the window. */
+  margin(side: Side, y: number): void;
   link(href: string, section: number): void;
   /** Text was drawn or changed its place, so what is written beside it must follow. */
   drawn(): void;
@@ -80,6 +82,10 @@ export interface BookView {
   /** Selects the sentence under the pointer. Returns false if there is none. */
   selectAtPointer(): boolean;
   clearSelection(): void;
+  /** The pointer, in the window. */
+  pointerAt(): { x: number; y: number } | null;
+  /** The text on screen that is nearest to a height in the window. A note on the page keeps its place by it. */
+  textAt(y: number, side: Side): Spot | null;
   /** Where a piece of text is in the window, or null when it is not drawn. */
   boxOf(at: Spot): Box | null;
   /** Tints the passage that an answer is about. */
@@ -114,7 +120,7 @@ export function paint(win: Window, layers: Layer[], all: Highlight[], asked: Spo
     .flatMap(({ map, section }) => spots.filter((s) => s.section === section).map((s) => map.range(s)))
     .filter((r) => r !== null);
   show(w, 'cho-ask', find(asked ? [asked] : []));
-  show(w, 'cho-mark', find(all.filter((h) => h.color !== BARE)), 1); // A saved sentence stays yellow while cho talks about it.
+  show(w, 'cho-mark', find(all.filter((h) => h.color !== BARE && !onPage(h))), 1); // A saved sentence stays yellow while cho talks about it.
 }
 
 export function makeSheet(): HTMLElement {

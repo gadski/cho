@@ -64,6 +64,16 @@ fn saves_and_finds_highlights() {
     assert_eq!(core.highlights(Some(&id), "nothing").unwrap().len(), 0);
     assert!(core.add_highlight(&id, 1, 11, 12, "yellow", "").is_err());
 
+    // A note on the page has no passage. Two of them can stand beside the same line, also when it is highlighted.
+    let one = core.add_highlight(&id, 1, 0, 11, "page-left", "one").unwrap();
+    let two = core.add_highlight(&id, 1, 0, 11, "page-left", "two").unwrap();
+    assert!(one.id != two.id && one.id != h.id && one.text.is_empty());
+    assert_eq!(core.add_highlight(&id, 1, 0, 11, "none", "").unwrap().id, h.id);
+    assert_eq!(core.highlights(Some(&id), "привет").unwrap().len(), 1);
+    assert!(core.highlights_markdown(None).unwrap().contains("hm\n\none\n\ntwo\n\n"));
+    core.delete_highlight(&one.id).unwrap();
+    core.delete_highlight(&two.id).unwrap();
+
     let md = core.highlights_markdown(None).unwrap();
     assert_eq!(md, "# Test Book\n\nA. Writer\n\n## Third\n\n> Привет мир.\n\nhm\n\n");
 

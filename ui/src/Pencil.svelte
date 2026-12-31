@@ -1,9 +1,9 @@
 <script lang="ts">
   // The reader's notes, as if written into the book: a wavy line under the sentence, the words in the nearer margin
   // and an arrow between them.
-  import { BARE, type Highlight } from './lib/api';
+  import { BARE, onPage, type Highlight, type Side } from './lib/api';
   import { MARGIN_GAP } from './lib/design';
-  import { arrow, grain, linesEach, random, sides, stack, underline } from './lib/pencil';
+  import { arrow, grain, linesEach, random, sides, stack, stroke, underline } from './lib/pencil';
   import type { BookView, Line, Passage } from './lib/view';
 
   interface Stretch { top: number; bottom: number }
@@ -20,8 +20,8 @@
     top: number;
     /** The note that is open in its window, which shows the words. */
     editing: string | null;
-    /** What a menu covers of the right margin, in the window. */
-    covered: Stretch | null;
+    /** What a menu covers of a margin, in the window. */
+    covered: (Stretch & { side: Side }) | null;
     /** Where the words in the right margin are, in the window. */
     written: Stretch[];
     open: (h: Highlight) => void;
@@ -45,7 +45,7 @@
   const found = $derived.by(() => {
     void drawn;
     return notes
-      .filter((h) => h.note || h.color === BARE)
+      .filter((h) => h.note || h.color === BARE || onPage(h))
       .map((h) => ({ h, passage: view.passage(h) }))
       .filter((f): f is { h: Highlight; passage: Passage } => !!f.passage);
   });
@@ -82,7 +82,9 @@
     const guess = (text: string, side: 'left' | 'right') =>
       LINE * text.split('\n').reduce((sum, l) => sum + Math.max(1, Math.ceil((l.length * LETTER) / width[side])), 0);
     const chosen = width.left < LEAST ? list.map(() => 'right' as const) : sides(list.map(({ h, passage }) => ({
-      left: passage.lines[0].left - start, right: end - passage.lines.at(-1)!.right,
+      // The reader chose the margin of a note on the page, so that one moves only when nothing else helps.
+      left: onPage(h) ? (onPage(h) === 'left' ? 0 : 1e6) : passage.lines[0].left - start,
+      right: onPage(h) ? (onPage(h) === 'right' ? 0 : 1e6) : end - passage.lines.at(-1)!.right,
       tall: { left: guess(h.note, 'left'), right: guess(h.note, 'right') },
     })), { left: bottom - from.left, right: bottom - from.right }, GAP);
 
@@ -109,12 +111,27 @@
           // The sheet has no width, so its right edge is at 0 too.
           place: side === 'left' ? `right:${-x - (slack[h.id] ?? 0) - PAD}px;max-width:${width.left + PAD}px;transform-origin:100% 13px` : `left:${x}px;max-width:${width.right + PAD}px`,
           tilt: (rand() - 0.6) * 1.6,
-          arrow: arrow({ x: x - 7 * out, y: y + 2 }, { x: tip, y: line.middle }, (side === 'left' ? start : end) + 6 * out, rand),
+          arrow: onPage(h) ? '' : arrow({ x: x - 7 * out, y: y + 2 }, { x: tip, y: line.middle }, (side === 'left' ? start : end) + 6 * out, rand),
         };
       });
     });
   });
-  const lines = $derived(found.map(({ h, passage }) => {
+  /** Without a margin a star shows where a note on the page stands. */
+  const stars = $derived.by(() => {
+    if (margin !== null) return [];
+    const x = before - view.sheet.getBoundingClientRect().left - 34;
+    return found.filter(({ h, passage }) => h.note && onPage(h) && passage.begins).map(({ h, passage }) => {
+      const rand = random(h.id);
+      const [cx, cy] = [x + 15, passage.lines[0].middle];
+      const d = [0, 1, 2].map((i) => {
+        const turn = (i * Math.PI) / 3 + 0.4 * rand();
+        const [dx, dy] = [Math.cos(turn) * 7, Math.sin(turn) * 7];
+        return stroke([{ x: cx - dx, y: cy - dy }, { x: cx, y: cy }, { x: cx + dx, y: cy + dy }], rand, 1.9);
+      }).join('');
+      return { h, d, x, y: cy - 15 };
+    });
+  });
+  const lines = $derived(found.filter(({ h }) => !onPage(h)).map(({ h, passage }) => {
     const rand = random(h.id);
     return { h, d: passage.lines.map((l) => underline(l, rand)).join('') };
   }));
@@ -128,7 +145,7 @@
     written = inWindow.filter((w) => w.side === 'right');
   });
   const hidden = (id: string, i: number) =>
-    id === editing || (!!covered && inWindow[i].side === 'right' && inWindow[i].top < covered.bottom + 6 && inWindow[i].bottom > covered.top - 6);
+    id === editing || (!!covered && inWindow[i].side === covered.side && inWindow[i].top < covered.bottom + 6 && inWindow[i].bottom > covered.top - 6);
 
   function onSheet(node: HTMLElement) {
     view.sheet.append(node);
@@ -137,6 +154,10 @@
 
 <div class="pencil" style:--grain={grain()} {@attach onSheet}>
   {#each lines as { h, d } (h.id)}<svg aria-hidden="true"><path {d} /></svg>{/each}
+  {#each stars as { h, d, x, y } (h.id)}
+    <svg aria-hidden="true"><path {d} /></svg>
+    <button class="star" aria-label="Open the note: {h.note}" title={h.note} style="left:{x}px;top:{y}px" onclick={() => open(h)}></button>
+  {/each}
   {#each words as w, i (w.h.id)}
     {const away = $derived(hidden(w.h.id, i))}
     <svg class={[away && 'away']} aria-hidden="true"><path d={w.arrow} /></svg>
@@ -162,5 +183,6 @@
     -webkit-mask: linear-gradient(#000, #000) 0 0 / 100% calc(100% - 26px) no-repeat, linear-gradient(90deg, #000 70%, transparent) 0 100% / 100% 26px no-repeat;
     mask: linear-gradient(#000, #000) 0 0 / 100% calc(100% - 26px) no-repeat, linear-gradient(90deg, #000 70%, transparent) 0 100% / 100% 26px no-repeat;
   }
+  .star { width: 30px; height: 30px; }
   .away { visibility: hidden; }
 </style>
