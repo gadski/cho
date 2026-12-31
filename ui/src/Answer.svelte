@@ -2,11 +2,14 @@
   import type { Quote } from './lib/assist';
   import type { Box } from './lib/view';
 
-  /** A card about one passage, standing in the margin beside it. */
+  /** A card about one passage or note, standing in the margin beside it. */
   export interface Card {
     key: string;
     kind: 'translate' | 'explain' | 'ask' | 'comment' | 'question' | 'opinion';
-    at: Quote;
+    /** Null for a note that is about no passage. */
+    at: Quote | null;
+    /** The line that such a note stands beside. */
+    beside?: Omit<Quote, 'text'>;
     box: Box;
     /** The chapter, for a question of cho. */
     part?: number;
@@ -40,7 +43,7 @@
 
   // A card never changes its passage: the reader makes a new one.
   // svelte-ignore state_referenced_locally
-  const { key, kind, at, comment, part } = card;
+  const { key, kind, at, beside, comment, part } = card;
   let answer = $state(kind === 'comment' || kind === 'question' ? (comment ?? '') : '');
   let writing = $state(false);
   let meaning = $state.raw<Defined | null>(null);
@@ -62,7 +65,7 @@
     answer = '';
     job = newJob();
     try {
-      const { section, start, end } = at;
+      const { section, start, end } = at!;
       const done = await assist.passage({ book: talk.book, task: kind, section, start, end, page: page(), job }, (e) => {
         answer = e.reset ? '' : answer + (e.text ?? '');
       });
@@ -99,11 +102,11 @@
   }
 
   onMount(() => {
-    if (kind === 'opinion') void run(() => talk.ask(key, page(), { text: comment!, quote: at, comment: true }));
+    if (kind === 'opinion') void run(() => talk.ask(key, page(), { text: comment!, quote: at, beside, comment: true }));
     else void load();
     if (kind !== 'translate') return;
     // The dictionary is on this Mac, so it answers first and also without a connection.
-    const { section, start, end } = at;
+    const { section, start, end } = at!;
     assist.define({ book: talk.book, section, start, end }).then((m) => (meaning = m), console.error);
   });
 </script>
@@ -116,7 +119,7 @@
     <button class="btn icon" aria-label="Close" onclick={close}><Icon name="close" size={16} /></button>
   </header>
   <div class="body">
-    {#if (strip && !meaning) || kind === 'ask'}<p class="quote mute">{at.text}</p>{/if}
+    {#if (strip && !meaning) || kind === 'ask'}<p class="quote mute">{at?.text}</p>{/if}
     <div class={['about', meaning && 'word']}>
       {#if meaning}<Meaning {meaning} few={strip ? 2 : 4} />{/if}
       <div>
@@ -129,7 +132,7 @@
     <Messages {talk} messages={thread} owner={key} quotes={false} tell={(m) => void run(() => talk.tell(key, page(), m))} />
     {#if askError}<Problem error={askError} retry={retry ?? undefined} />{/if}
   </div>
-  <Ask bind:value={question} placeholder={kind === 'question' && !mine.length ? 'What do you think?' : mine.length || answer ? 'Ask a follow-up' : 'Ask about this passage'} focus={kind === 'ask'}
+  <Ask bind:value={question} placeholder={kind === 'question' && !mine.length ? 'What do you think?' : mine.length || answer || !at ? 'Ask a follow-up' : 'Ask about this passage'} focus={kind === 'ask'}
     busy={!!talk.pending || writing} {send} leave={close}
     stop={() => (writing ? void assist.stop(job) : talk.stop())} />
   {#if kept}<button class="btn more" onclick={vocabulary}>Saved to your vocabulary</button>{/if}

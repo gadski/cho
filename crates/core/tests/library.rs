@@ -73,6 +73,10 @@ fn saves_and_finds_highlights() {
     assert!(core.highlights_markdown(None).unwrap().contains("hm\n\none\n\ntwo\n\n"));
     core.delete_highlight(&one.id).unwrap();
     core.delete_highlight(&two.id).unwrap();
+    // Words highlighted inside a note do not hide it from the search.
+    let shown = core.add_highlight(&id, 1, 0, 11, "page-left", "so ==very== true").unwrap();
+    assert_eq!(core.highlights(Some(&id), "so very true").unwrap().len(), 1);
+    core.delete_highlight(&shown.id).unwrap();
 
     let md = core.highlights_markdown(None).unwrap();
     assert_eq!(md, "# Test Book\n\nA. Writer\n\n## Third\n\n> Привет мир.\n\nhm\n\n");

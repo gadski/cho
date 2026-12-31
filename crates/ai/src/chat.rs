@@ -29,9 +29,11 @@ pub struct Ask {
     page: Page,
     text: String,
     quote: Option<QuoteAt>,
+    /// The line beside a comment that the reader wrote on the page, about no passage.
+    beside: Option<QuoteAt>,
     /// What cho said about the passage before, such as a translation or its own comment.
     about: Option<String>,
-    /// The text is the reader's own comment on the passage, and they want to know what cho thinks of it.
+    /// The text is the reader's own comment on the passage or the page, and they want to know what cho thinks of it.
     #[serde(default)]
     comment: bool,
     /// The chapter whose question the reader answers. `about` is the question.
@@ -114,14 +116,7 @@ impl Assistant {
     /// from further ahead if the reader asked for one.
     pub(crate) fn ask(&self, ask: &Ask, stop: &Stop, out: Out) -> Result<Vec<Message>> {
         let book = ask.book.as_str();
-        let quote = match &ask.quote {
-            Some(q) => {
-                let at = |offset| Pos { section: q.section, offset };
-                let text = tidy(&self.core.text(book, at(q.start), at(q.end))?);
-                Some(Quote { section: q.section, start: q.start, end: q.end, text })
-            }
-            None => None,
-        };
+        let quote = ask.quote.as_ref().map(|q| self.quoted(book, q)).transpose()?;
         let thought = match (ask.thought, &ask.about) {
             (Some(index), Some(question)) => Some((self.part(book, index)?.text_hash, question)),
             _ => None,
@@ -271,6 +266,12 @@ impl Assistant {
         Ok(self.store.save_chat(book, chat)?)
     }
 
+    fn quoted(&self, book: &str, q: &QuoteAt) -> Result<Quote> {
+        let at = |offset| Pos { section: q.section, offset };
+        let text = tidy(&self.core.text(book, at(q.start), at(q.end))?);
+        Ok(Quote { section: q.section, start: q.start, end: q.end, text })
+    }
+
     /// Writes the question with whatever the conversation does not know yet.
     fn message(&self, ask: &Ask, quote: Option<&Quote>, chat: &Chat, seen: &[Range], memory: &str) -> Result<String> {
         let book = ask.book.as_str();
@@ -321,7 +322,10 @@ impl Assistant {
             tag("task", prompts::THOUGHT);
         }
         if ask.comment {
-            tag("task", prompts::OPINION);
+            if let Some(line) = &ask.beside {
+                tag("beside", &esc(&self.quoted(book, line)?.text));
+            }
+            tag("task", &prompts::opinion(quote.is_some()));
         }
         m.push('\n');
         m.push_str(&esc(ask.text.trim()));
