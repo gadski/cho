@@ -82,7 +82,7 @@ fn primary(language: &str) -> &str {
 }
 
 /// The language of a word. Its letters decide where they can, because books quote other languages.
-pub fn language_of(word: &str, book: Option<&str>) -> String {
+fn language_of(word: &str, book: Option<&str>) -> String {
     let book = book.map(str::trim).filter(|b| primary(b).len() == 2 && b.is_ascii());
     let written = |from: &[&str]| book.filter(|b| from.contains(&primary(b).to_ascii_lowercase().as_str()));
     let has = |range: std::ops::RangeInclusive<char>| word.chars().any(|c| range.contains(&c));

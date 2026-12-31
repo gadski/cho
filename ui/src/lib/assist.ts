@@ -18,7 +18,7 @@ export interface Message {
 export type Provider = 'claude_code' | 'api';
 /** A translated word or short phrase. Its sentence is `before`, the word, `after`, or unknown. */
 export interface Word extends Omit<Quote, 'text'> {
-  id: string; book: string; bookTitle: string; bookLanguage: string | null; chapter: string | null;
+  id: string; book: string; bookTitle: string; chapter: string | null;
   word: string; translation: string; note: string; before: string; after: string;
 }
 /** What the dictionaries of the Mac say about a word. Without a source, none has it. */

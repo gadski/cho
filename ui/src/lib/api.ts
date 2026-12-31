@@ -130,21 +130,3 @@ export async function onIncomingBooks(add: (paths: string[]) => void, hover: (ov
     if (payload.type === 'drop' && payload.paths.length) add(payload.paths);
   });
 }
-
-/** Reads aloud with a voice of the Mac. The same text again, while it is being read, stops it. */
-export async function speak(text: string, bookLanguage: string | null) {
-  if (inApp) return invoke<void>('speak', { text, bookLanguage });
-  const again = speechSynthesis.speaking && spoken === text;
-  speechSynthesis.cancel();
-  if (again) return;
-  const words = new SpeechSynthesisUtterance(text);
-  words.lang = /[\u0400-\u052f]/.test(text) ? 'ru' : (bookLanguage ?? 'en');
-  speechSynthesis.speak(words);
-  spoken = text;
-}
-let spoken = '';
-
-export function hush() {
-  if (inApp) void invoke('hush').catch(console.error);
-  else globalThis.speechSynthesis?.cancel();
-}

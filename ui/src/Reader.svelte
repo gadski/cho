@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { onDestroy, onMount, setContext, untrack } from 'svelte';
+  import { onMount, setContext, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { api, BARE, hush, openUrl, speak, type Book, type Highlight, type Hit, type OpenBook, type Pos } from './lib/api';
+  import { api, BARE, openUrl, type Book, type Highlight, type Hit, type OpenBook, type Pos } from './lib/api';
   import type { Span } from './lib/anchors';
   import { assist, type Follow, type Moment, type Page, type Part, type Quote, type Range, type Settings } from './lib/assist';
   import { Conversation } from './lib/conversation.svelte';
@@ -275,10 +275,6 @@
           KeyE: () => about('explain'),
           KeyT: () => about('translate'),
           KeyA: () => about('ask'),
-          KeyR: () => {
-            const text = (active && marked) || selected || (view?.selectAtPointer() && selected);
-            if (text) say(text.text);
-          },
           KeyD: () => toggleChat(),
           KeyM: () => {
             if (active) active = { ...active, fresh: true };
@@ -451,9 +447,6 @@
     toast.show('Copied');
   }
 
-  const say = (text: string) => void speak(text, open?.book.language ?? null).catch(failed);
-  onDestroy(hush);
-
   const STRIP = 'left:calc((100vw - var(--side)) / 2);bottom:10px;transform:translateX(-50%)';
   /** Menus and answers stay this far down, so that the panda fits above them. */
   const CARD_TOP = 110;
@@ -464,7 +457,7 @@
     return `left:${place.margin + MARGIN_GAP}px;top:${topOf(box, tall)}px`;
   }
   /** The height of the menu for selected text: 40px for each row, and the hint under them. */
-  const menuTall = $derived(hint.shown ? 350 : 292);
+  const menuTall = $derived(hint.shown ? 310 : 252);
   /** What a menu or an answer covers of the margin. The notes there make room for it. */
   const covered = $derived.by(() => {
     if (!place || strip) return null;
@@ -720,7 +713,7 @@
 
 {#if card}
   {#key card.key}
-    <Answer {card} {talk} {page} {strip} style={beside(card.box, cardTall)} bind:tall={cardTall} bind:thinking={cardThinking} {copy} {say}
+    <Answer {card} {talk} {page} {strip} style={beside(card.box, cardTall)} bind:tall={cardTall} bind:thinking={cardThinking} {copy}
       close={() => { card = null; view?.clearSelection(); }} chat={() => { card = null; chat = true; }} />
   {/key}
 {:else if selected}
@@ -731,7 +724,6 @@
     <button class="btn" onclick={() => about('explain')}><span>Explain</span><kbd>E</kbd></button>
     <button class="btn" onclick={() => about('translate')}><span>Translate</span><kbd>T</kbd></button>
     <button class="btn" onclick={() => about('ask')}><span>Ask cho</span><kbd>A</kbd></button>
-    <button class="btn" onclick={() => say(s.text)}><span>Read aloud</span><kbd>R</kbd></button>
     <button class="btn" onclick={() => copy(s.text)}><span>Copy</span><kbd>⌘C</kbd></button>
     {#if hint.shown}<p class="hint mute">Double-click a word to translate only that word.</p>{/if}
   </div>

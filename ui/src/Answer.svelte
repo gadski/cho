@@ -26,12 +26,12 @@
   import Problem from './Problem.svelte';
   import Prose from './Prose.svelte';
 
-  let { card, talk, page, strip, style, tall = $bindable(0), thinking = $bindable(false), close, chat, copy, say }: {
+  let { card, talk, page, strip, style, tall = $bindable(0), thinking = $bindable(false), close, chat, copy }: {
     card: Card; talk: Conversation; page: () => Page;
     /** Under the page instead of in the margin. */
     strip: boolean;
     style: string; tall?: number; thinking?: boolean;
-    close: () => void; chat: () => void; copy: (text: string) => void; say: (text: string) => void;
+    close: () => void; chat: () => void; copy: (text: string) => void;
   } = $props();
 
   const vocabulary = getContext<() => void>('vocabulary');
@@ -114,7 +114,7 @@
   <div class="body">
     {#if (strip && !meaning) || kind === 'ask'}<p class="quote mute">{at.text}</p>{/if}
     <div class={['about', meaning && 'word']}>
-      {#if meaning}<Meaning {meaning} few={strip ? 2 : 4} {say} />{/if}
+      {#if meaning}<Meaning {meaning} few={strip ? 2 : 4} />{/if}
       <div>
         {#if meaning}<h3>In this sentence</h3>{/if}
         {#if error}<Problem {error} retry={load} />
