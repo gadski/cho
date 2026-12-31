@@ -473,6 +473,7 @@ export class PdfView implements BookView {
         first: this.scroller.scrollTop < 2,
         last: this.scroller.scrollTop + this.scroller.clientHeight > this.scroller.scrollHeight - 2,
         margin: this.margin === null ? null : this.host.getBoundingClientRect().left + this.margin,
+        before: this.host.getBoundingClientRect().left + this.left,
         gutter: this.host.clientWidth - this.left - this.width >= EDGE,
       },
       moved,
@@ -543,6 +544,10 @@ export class PdfView implements BookView {
             if (!w.width || w.top > y || w.bottom < y || w.right - origin.x <= line.edge) continue;
             // Another column stands between the sentence and the margin. An arrow must not point at that one.
             line.edge = w.left - origin.x > line.edge + 24 ? Infinity : w.right - origin.x;
+          }
+          for (const w of words.toReversed()) {
+            if (!w.width || w.top > y || w.bottom < y || w.left - origin.x >= line.start) continue;
+            line.start = w.right - origin.x < line.start - 24 ? -Infinity : w.left - origin.x;
           }
         }
         lines.push(...found);

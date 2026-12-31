@@ -71,9 +71,13 @@ export function underline(line: Line, rand: Random): string {
 
 /**
  * An arrow from a note to its sentence. It bends in the margin, as far as `edge`, and is level where it runs
- * beside the text, so it never crosses the lines above and below.
+ * beside the text, so it never crosses the lines above and below. From the left margin it is drawn in a mirror.
  */
 export function arrow(from: Point, to: Point, edge: number, rand: Random): string {
+  const way = from.x < to.x ? -1 : 1;
+  const mirror = (p: Point) => ({ x: p.x * way, y: p.y });
+  const draw = (points: Point[], width: number) => stroke(points.map(mirror), rand, width);
+  [from, to, edge] = [mirror(from), mirror(to), edge * way];
   const turn = Math.max(to.x, Math.min(edge, from.x - 14));
   const reach = from.x - turn;
   // A level arrow still gets a bow, or it looks like a ruler made it.
@@ -99,9 +103,9 @@ export function arrow(from: Point, to: Point, edge: number, rand: Random): strin
     const long = 9 + 3 * rand();
     const end = { x: to.x + Math.cos(turned) * long, y: to.y + Math.sin(turned) * long };
     const mid = { x: (to.x + end.x) / 2 + rand() - 0.5, y: (to.y + end.y) / 2 + rand() - 0.5 };
-    return stroke([to, mid, end], rand, 1.9);
+    return draw([to, mid, end], 1.9);
   };
-  return stroke(points, rand, 1.6) + barb(1) + barb(-1);
+  return draw(points, 1.6) + barb(1) + barb(-1);
 }
 
 /**
@@ -121,6 +125,33 @@ export function stack(wanted: { at: number; tall: number }[], top: number, botto
     limit = places[i] - gap;
   }
   return places;
+}
+
+/** What decides on the margin for a note. */
+export interface Choice {
+  /** How far the sentence begins from the left edge of the text, and ends from the right one. */
+  left: number; right: number;
+  /** About how high the note is in each margin. */
+  tall: { left: number; right: number };
+}
+
+/**
+ * The margin for each note: the one that its sentence is nearer to. If a margin is too full, the notes that
+ * mind least go to the other one while there is room.
+ */
+export function sides(notes: Choice[], room: { left: number; right: number }, gap: number): ('left' | 'right')[] {
+  const chosen = notes.map((n) => (n.left < n.right ? 'left' : 'right') as 'left' | 'right');
+  const used = (side: 'left' | 'right') => notes.reduce((sum, n, i) => (chosen[i] === side ? sum + n.tall[side] + gap : sum), 0);
+  const easy = notes.map((_, i) => i).sort((a, b) => Math.abs(notes[a].left - notes[a].right) - Math.abs(notes[b].left - notes[b].right));
+  for (const [full, other] of [['left', 'right'], ['right', 'left']] as const) {
+    if (used(full) <= room[full]) continue;
+    for (const i of easy) {
+      if (chosen[i] !== full || used(other) + notes[i].tall[other] > room[other]) continue;
+      chosen[i] = other;
+      if (used(full) <= room[full]) break;
+    }
+  }
+  return chosen;
 }
 
 /** How many lines each note may show so that all of them fit into `room`. */

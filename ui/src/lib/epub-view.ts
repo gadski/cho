@@ -25,6 +25,8 @@ export class EpubView implements BookView {
   private pitch = 1;
   /** Left edge of the free margin inside the host, if there is one. */
   private margin: number | null = null;
+  /** Left edge of the text inside the host. */
+  private before = 0;
   /** The place the reader chose. Layout changes keep it, so resizing never drifts. */
   private anchor = 0;
   private load = 0;
@@ -108,6 +110,9 @@ export class EpubView implements BookView {
     lines.forEach((line, i) => {
       if (i < lines.length - 1 || (next && next.left > line.left && next.left < right && next.top < line.bottom && next.bottom > line.top)) line.edge = right;
     });
+    // Only the first line can have other words before it.
+    const prior = c.map.range({ start: Math.max(0, at.start - 40), end: at.start });
+    if (prior && letterBoxes(prior).some((r) => r.left < lines[0].left && r.right > left && r.top < lines[0].middle && r.bottom > lines[0].middle)) lines[0].start = left;
     const first = c.map.rect(at.start);
     return { lines, begins: !!first && first.left >= left - 2 && first.left < right };
   }
@@ -245,6 +250,7 @@ ${this.style.theme === 'dark' ? '#cho-flow img.ink { filter: invert(.86) hue-rot
     if (!width || !height) return;
     const { left, column, margin } = placeColumn(width, SIZES[this.style.size].column);
     this.margin = margin ? left + column : null;
+    this.before = left;
     this.pitch = column + GAP;
     const page = height - TOP - BOTTOM;
     c.flow.parentElement!.style.cssText = `left:${left}px;top:${TOP}px;width:${column}px;height:${page}px;--page-height:${page}px`;
@@ -296,10 +302,11 @@ ${this.style.theme === 'dark' ? '#cho-flow img.ink { filter: invert(.86) hue-rot
     const c = this.current!;
     this.page = page;
     c.flow.style.transform = `translateX(${-page * this.pitch}px)`;
-    const margin = this.margin === null ? null : this.host.getBoundingClientRect().left + this.margin;
+    const { left } = this.host.getBoundingClientRect();
+    const margin = this.margin === null ? null : left + this.margin;
     this.events.place(
       {
-        section: c.section, start: this.startOf(page), end: this.startOf(page + 1), page: page + 1, pages: this.pages, margin, gutter: true,
+        section: c.section, start: this.startOf(page), end: this.startOf(page + 1), page: page + 1, pages: this.pages, margin, before: left + this.before, gutter: true,
         first: c.section === 0 && page === 0,
         last: c.section === this.book.sections.length - 1 && page === this.pages - 1,
       },
