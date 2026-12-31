@@ -36,7 +36,7 @@ export const LOOKS = {
     ear: [8.5, 12.5, 5.6], patch: [12.4, 27.4, 5.2, 5.6, 14], eye: [13, 27.6, 2.6],
     size: 0.86, chin: 34.5, half: 10.5, neck: 28, long: [0.92, 0.9], weight: 0.85,
   },
-  // A soft toy: no dark outline, large ears, button eyes, a muzzle and seams.
+  // A soft toy: no dark outline, large ears, button eyes and a muzzle.
   plush: {
     head: 'M24 4.500C36 4.500 44.500 13 44.500 24S36 42.800 24 42.800 3.500 35 3.500 24 12 4.500 24 4.500Z',
     shade: 'M44.500 24C44.500 35 36 42.800 24 42.800 16 42.800 9.800 39.400 6.400 34.200 11 37.800 17 39.400 24 39 34.500 38.400 42.500 33 44.500 24Z',

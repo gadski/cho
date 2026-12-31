@@ -33,8 +33,7 @@
     </g>
   {/each}
   <path class="white" d={l.head} /><path class="shade" d={l.shade} /><path class="outline" d={l.head} />
-  {#if look === 'dumpling'}<g class="sprout"><path class="twig" d="M24 9.500Q23.600 7 24.200 5" /><path class="leaf" d="M24.200 5.500C20-.500 15.500 .500 13.500 2.500 16 6.500 20.500 7.500 24.200 5.500ZM24.200 5.500C26.500-.500 31-1 33.500 .800 32 5 28 7.200 24.200 5.500Z" /></g>
-  {:else if look === 'plush'}<path class="seam" d="M24 5.500V17" />{/if}
+  {#if look === 'dumpling'}<g class="sprout"><path class="twig" d="M24 9.500Q23.600 7 24.200 5" /><path class="leaf" d="M24.200 5.500C20-.500 15.500 .500 13.500 2.500 16 6.500 20.500 7.500 24.200 5.500ZM24.200 5.500C26.500-.500 31-1 33.500 .800 32 5 28 7.200 24.200 5.500Z" /></g>{/if}
   <g class="face">
     <g class="fur"><ellipse cx={px} cy={py} {rx} {ry} transform="rotate({lean} {px} {py})" /><ellipse cx={48 - px} cy={py} {rx} {ry} transform="rotate({-lean} {48 - px} {py})" /></g>
     {#if look === 'plush'}<ellipse class="muzzle" cx="24" cy="32.600" rx="8.200" ry="6.200" />
@@ -73,7 +72,6 @@
   .lids { stroke: var(--panda-face); stroke-width: 2; }
   .lip { stroke: var(--panda-dark); stroke-width: 1.5; }
   .droop { stroke: var(--panda-dark); stroke-width: 1.5; stroke-linecap: round; }
-  .seam { fill: none; stroke: var(--edge); stroke-width: 1.2; stroke-dasharray: 2 1.6; }
   .twig { fill: none; stroke: var(--panda-dark); stroke-width: 1.6; }
   .leaf { fill: var(--panda-leaf); stroke: var(--panda-dark); stroke-width: 1.3; stroke-linejoin: round; }
   .twitch { animation: ear 6s ease-in-out infinite; transform-box: fill-box; transform-origin: 70% 90%; }

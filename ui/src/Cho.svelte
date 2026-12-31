@@ -67,7 +67,6 @@
           <path class="shade" d="M5.700 32C6.500 38.500 12.500 41 22 41c5 0 9-1 12-2.800-9 .800-21-.200-28.300-6.200Z" />
           <path class="fur" d="M27.500 17.500C35 19 39.500 23 39.500 30c0 5.500-3 9-8.500 10.400C26.500 34 25.500 24.500 27.500 17.500Z" />
           <path class="outline" d={LONG} />
-          {#if look === 'plush'}<path class="seam" d="M7.500 25Q15 20.500 26 20.500" />{/if}
         </g></g>
         <g class="fur line"><rect class="leg a" x="6.500" y="35" width="8.500" height="11" rx="4.200" /><rect class="leg b" x="25" y="35" width="8.500" height="11" rx="4.200" /></g>
         {#if look === 'cub'}<path class="scarf line" d="M27 26.500q-3.500 5.500-1.500 9.500l3.200-1.600 2 2.800q3-3.500 2.800-7.500Z" />{/if}
@@ -82,8 +81,7 @@
         <path class="shade" d="M{30 + h} 37.500C{30 + h} 43.500 {30 + h * 0.64} 46 30 46c-4 0-7-.600-9.200-1.900C32 45 {30 + h * 0.8} 42.500 {30 + h} 37.500Z" />
         <path class="fur" d="M30 {n}C{30 + h * 0.6} {n} {30 + h * 0.9} {n + 4.2} {30 + h * 0.976} {n + 9.5}C{30 + h * 0.64} {n + 7.8} {30 + h * 0.32} {n + 7.2} 30 {n + 7.2}S{30 - h * 0.64} {n + 7.8} {30 - h * 0.976} {n + 9.5}C{30 - h * 0.9} {n + 4.2} {30 - h * 0.6} {n} 30 {n}Z" />
         <path class="outline" d={trunk} />
-        {#if look === 'plush'}<path class="seam" d="M30 33.500V45" />
-        {:else if look === 'belly'}<path class="navel" d="M28.900 39.500q1.100 1.200 2.200 0" />
+        {#if look === 'belly'}<path class="navel" d="M28.900 39.500q1.100 1.200 2.200 0" />
         {:else if look === 'cub'}<path class="white fluff" d="M26 33l1.600 2.800 1.500-2 1.500 2.400 1.300-2.500 2 1.900.600-3" />{/if}
       </g>
       {#if !snack && !bowl && !['read', 'booked'].includes(pose)}
@@ -159,7 +157,6 @@
   .is-plush { --edge: color-mix(in srgb, var(--panda-fur) 38%, var(--panda-shade)); --fur-edge: var(--panda-fur); }
   .is-plush .fur.line :is(rect), .is-plush rect.fur.line, .is-plush ellipse.fur.line { stroke: color-mix(in srgb, var(--panda-fur) 82%, var(--panda-face)); }
   .tail { stroke: var(--edge); }
-  .seam { fill: none; stroke: var(--edge); stroke-width: 1; stroke-dasharray: 1.6 1.3; }
   .navel { fill: none; stroke: var(--edge); stroke-width: 1.2; stroke-linecap: round; }
   .fluff { stroke: none; }
   .scarf, .cups, .rubber, .cover { fill: var(--blue); }
