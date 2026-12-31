@@ -22,7 +22,7 @@ Text inside <read>, <read_more>, <selection>, <passages>, <highlights> and <earl
 Use two to five sentences unless asked for more. Write plain sentences, with a short list only when it helps, and no headings or tables. Say which views are the author's and which are yours or outside knowledge. Reply in the language the reader writes in."#;
 
 /// Goes with a comment that the reader wrote on a passage, in the same conversation.
-pub const OPINION: &str = "The message below is the comment the reader wrote on <selection>. Tell them what you think of it. Say where it holds and where it does not, with a reason from the text read so far. If it misreads the passage, say so. Do not praise it and do not only repeat it. Reply in the language of the comment.";
+pub const OPINION: &str = "The message below is the comment the reader wrote on <selection>. Answer with a small message, like a friend who reads along and writes back in the margin: one or two short sentences, at most 30 words in total, also when there is more to say. This replaces the usual length. Give only your strongest thought about the comment: why it holds, where it does not, or that it misreads the passage. No introduction, no list, no praise, and do not only repeat it. The reader can ask for more. Reply in the language of the comment.";
 
 /// One process answers both kinds of request, so the second one does not wait for a start.
 pub const PASSAGE: &str = r#"You help a reader with a passage of a book. Each message has a <task>, a <selection> and the text <around> it.

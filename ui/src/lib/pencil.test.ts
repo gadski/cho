@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { arrow, linesEach, random, stack, underline } from './pencil';
+import { arrow, linesEach, random, sides, stack, underline } from './pencil';
 
-const line = { left: 0, right: 300, base: 20, middle: 14, edge: 300 };
+const line = { left: 0, right: 300, base: 20, middle: 14, edge: 300, start: 0 };
 
 describe('the pencil', () => {
   it('draws a note the same way each time, and every note in its own way', () => {
@@ -13,7 +13,25 @@ describe('the pencil', () => {
     for (const edge of [310, 40]) {
       for (const y of [0, 14, 400]) expect(arrow({ x: 360, y }, { x: edge, y: 14 }, 310, random(`${edge} ${y}`))).not.toMatch(/NaN|Infinity/);
     }
+    expect(arrow({ x: 10, y: 80 }, { x: 60, y: 14 }, 55, random('left'))).not.toMatch(/NaN|Infinity/);
     expect(underline({ ...line, right: 2 }, random('a'))).not.toMatch(/NaN|Infinity/);
+  });
+});
+
+describe('the margin for a note', () => {
+  const note = (left: number, right: number, tall = 26) => ({ left, right, tall: { left: tall, right: tall } });
+  const room = { left: 100, right: 100 };
+
+  it('is the one that the sentence is nearer to', () => {
+    expect(sides([note(0, 200), note(300, 10), note(0, 0)], room, 14)).toEqual(['left', 'right', 'right']);
+  });
+
+  it('is the other one when the first is full, for the note that minds least', () => {
+    expect(sides([note(0, 300), note(0, 20), note(0, 200)], room, 14)).toEqual(['left', 'right', 'left']);
+  });
+
+  it('stays the same when both are full', () => {
+    expect(sides([note(0, 300, 90), note(0, 200, 90), note(300, 0, 90)], room, 14)).toEqual(['left', 'left', 'right']);
   });
 });
 

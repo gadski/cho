@@ -45,7 +45,7 @@
   let markTall = $state(0);
   /** Counts how often the text took a new place. */
   let drawn = $state(0);
-  /** Where notes are written in the margin, in window coordinates. */
+  /** Where notes are written in the right margin, in window coordinates. */
   let written = $state.raw<{ top: number; bottom: number }[]>([]);
   let panel = $state<'contents' | 'search' | 'style' | null>(null);
   let status = $state('Opening…');
@@ -465,7 +465,7 @@
   }
   /** The height of the menu for selected text: 40px for each row, and the hint under them. */
   const menuTall = $derived(hint.shown ? 350 : 292);
-  /** What a menu or an answer covers of the margin. The notes there make room for it. */
+  /** What a menu or an answer covers of the right margin. The notes there make room for it. */
   const covered = $derived.by(() => {
     if (!place || strip) return null;
     const [box, tall] = card ? [card.box, cardTall] : selected ? [selected.box, menuTall] : active && marked ? [active.box, markTall] : [];
@@ -710,7 +710,7 @@
 
 {#if view && !status}
   {#key view}
-    <Pencil {view} notes={highlights} {drawn} margin={place?.margin ?? null} top={settings?.charm === false ? 4 : REST_TOP - 6} editing={active?.id ?? null} {covered} bind:written open={openNote} />
+    <Pencil {view} notes={highlights} {drawn} margin={place?.margin ?? null} before={place?.before ?? 0} top={settings?.charm === false ? 4 : REST_TOP - 6} editing={active?.id ?? null} {covered} bind:written open={openNote} />
   {/key}
 {/if}
 

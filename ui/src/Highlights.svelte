@@ -62,7 +62,7 @@
           {#if editing === h.id}
             <Note highlight={h} focus done={async () => { editing = null; await refresh(); }} />
           {:else if h.note}
-            <p class="own hand">{h.note}</p>
+            <p class="own">{h.note}</p>
           {/if}
           <div class="foot mute">
             <span>{h.bookTitle}{h.chapter ? `, ${h.chapter}` : ''}</span>

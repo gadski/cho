@@ -18,6 +18,8 @@ export interface Line {
   base: number; middle: number;
   /** Where the text of the whole line ends. An arrow from the margin comes this far. Infinity when other text is in its way. */
   edge: number;
+  /** The same at the left: where the text of the whole line begins, or -Infinity. */
+  start: number;
 }
 
 /** The lines of a passage that are on screen, from the top. */
@@ -40,6 +42,8 @@ export interface Place {
   first: boolean; last: boolean;
   /** Where the free margin begins in window coordinates, or null if the window is too narrow. */
   margin: number | null;
+  /** Where the text begins in window coordinates. Everything to the left of it is free. */
+  before: number;
   /** The strip at the right edge of the window is free. A PDF page that is zoomed in covers it. */
   gutter: boolean;
   /** More text on screen: a printed page can hold the end of one chapter and the start of another. */
@@ -152,7 +156,7 @@ export function toLines(boxes: Box[], origin: { x: number; y: number } = { x: 0,
   return lines.map((l) => {
     const [left, right, top, bottom] = [l.left - origin.x, l.right - origin.x, l.top - origin.y, l.bottom - origin.y];
     const tall = bottom - top;
-    return { left, right, top, bottom, base: top + tall * 0.77, middle: top + tall * 0.58, edge: right };
+    return { left, right, top, bottom, base: top + tall * 0.77, middle: top + tall * 0.58, edge: right, start: left };
   });
 }
 
