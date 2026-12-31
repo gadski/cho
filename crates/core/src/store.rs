@@ -110,6 +110,12 @@ pub enum Scope {
 /// The colour of a highlight that is only a comment.
 pub const BARE: &str = "none";
 
+/// A note on the page, in its left or right margin (`page-left`, `page-right`). It belongs to no
+/// sentence. Its place is only the line beside it, so that it stays there when the text size changes.
+pub fn on_page(color: &str) -> bool {
+    color.starts_with("page")
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Highlight {
@@ -119,9 +125,10 @@ pub struct Highlight {
     pub section: usize,
     pub start: usize,
     pub end: usize,
+    /// Empty for a note on the page.
     pub text: String,
     pub chapter: Option<String>,
-    /// [`BARE`] for a comment that leaves the passage without colour.
+    /// [`BARE`] for a comment that leaves the passage without colour, or see [`on_page`].
     pub color: String,
     pub note: String,
     pub created_at: i64,
@@ -1237,12 +1244,13 @@ impl Core {
         let existing: Option<String> = self
             .db()
             .query_row(
-                "SELECT id FROM highlights WHERE book = ?1 AND section = ?2 AND start = ?3 AND end = ?4",
+                "SELECT id FROM highlights WHERE book = ?1 AND section = ?2 AND start = ?3 AND end = ?4 AND color NOT LIKE 'page%'",
                 params![id, section, start, end],
                 |r| r.get(0),
             )
             .optional()?;
-        if let Some(hid) = existing {
+        // Any number of notes can stand beside one line of the page.
+        if let Some(hid) = existing.filter(|_| !on_page(color)) {
             // A comment on a highlighted passage does not take its colour away.
             return self.update_highlight(&hid, (color != BARE).then_some(color), (!note.is_empty()).then_some(note));
         }
@@ -1303,7 +1311,9 @@ impl Core {
                 }
                 in_chapter = h.chapter.clone();
             }
-            out.push_str(&format!("> {}\n\n", h.text));
+            if !h.text.is_empty() {
+                out.push_str(&format!("> {}\n\n", h.text));
+            }
             if !h.note.is_empty() {
                 out.push_str(&format!("{}\n\n", h.note));
             }
@@ -1322,6 +1332,7 @@ impl Core {
              ORDER BY b.title, h.book, h.section, h.start"
         ))?;
         let rows = q.query_map(args, |r: &Row| {
+            let color: String = r.get(7)?;
             Ok(Highlight {
                 id: r.get(0)?,
                 book: r.get(1)?,
@@ -1329,8 +1340,8 @@ impl Core {
                 section: r.get(3)?,
                 start: r.get(4)?,
                 end: r.get(5)?,
-                text: tidy(&r.get::<_, String>(6)?),
-                color: r.get(7)?,
+                text: if on_page(&color) { String::new() } else { tidy(&r.get::<_, String>(6)?) },
+                color,
                 note: r.get(8)?,
                 created_at: r.get(9)?,
                 chapter: r.get(10)?,

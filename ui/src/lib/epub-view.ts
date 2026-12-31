@@ -91,6 +91,29 @@ export class EpubView implements BookView {
     return c?.section === at.section ? boxOf(c.map.range(at), this.host.getBoundingClientRect()) : null;
   }
 
+  pointerAt() {
+    return this.current?.pointer.place() ?? null;
+  }
+
+  textAt(y: number): Spot | null {
+    const c = this.current;
+    if (!c) return null;
+    const [from, to] = [this.startOf(this.page), this.startOf(this.page + 1)];
+    if (!c.map.text({ start: from, end: to }).trim()) return null;
+    const at = y - this.host.getBoundingClientRect().top;
+    // Offsets run down the page, so the first line that reaches this height can be found by bisection.
+    let [lo, hi] = [from, to - 1];
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      const box = c.map.rect(mid);
+      if (box && box.left < this.before + this.pitch - GAP && box.bottom < at) lo = mid + 1;
+      else hi = mid;
+    }
+    // Below the last line there is only the space after it.
+    const start = Math.max(from, Math.min(lo, to - 20));
+    return { section: c.section, start, end: Math.min(c.map.length, start + 60) };
+  }
+
   get room() {
     return this.host.clientHeight - BOTTOM;
   }
@@ -186,6 +209,7 @@ export class EpubView implements BookView {
       layerAt: (node) => (node && flow.contains(node) ? layer : null),
       blockAt: (_, offset) => blockSpan(map, offset),
       origin: () => this.host.getBoundingClientRect(),
+      marginAt: (x) => (x < this.before ? 'left' : x > this.before + this.pitch - GAP ? 'right' : null),
       blank: () => this.events.select(null),
     });
     this.current = { section, frame, doc, win: frame.contentWindow!, flow, map, pointer };

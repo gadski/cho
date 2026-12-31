@@ -41,6 +41,11 @@ describe('painting highlights', () => {
     expect(texts('cho-mark')).toEqual(['Two.']);
   });
 
+  it('leaves the line beside a note on the page as it is', () => {
+    paint(win, [{ map, section: 0 }], [{ ...saved(0, 4), color: 'page-left' }, saved(5, 9)], null);
+    expect(texts('cho-mark')).toEqual(['Two.']);
+  });
+
   it('ends a flash by emptying it, and gives a second flash its full time', () => {
     flash(win, map.range({ start: 0, end: 4 }));
     const mark = registry.get('cho-flash');

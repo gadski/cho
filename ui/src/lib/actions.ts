@@ -1,10 +1,10 @@
-import { api, BARE, type Highlight } from './api';
+import { api, BARE, onPage, type Highlight } from './api';
 import { toast } from './toast.svelte';
 
 export async function deleteWithUndo(h: Highlight, changed: () => unknown) {
   await api.deleteHighlight(h.id);
   await changed();
-  toast.show(h.color === BARE ? 'Comment deleted' : 'Highlight deleted', async () => {
+  toast.show(onPage(h) ? 'Note deleted' : h.color === BARE ? 'Comment deleted' : 'Highlight deleted', async () => {
     const { book, section, start, end, color, note } = h;
     await api.addHighlight({ book, section, start, end, color, note });
     await changed();

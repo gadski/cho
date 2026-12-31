@@ -6,7 +6,7 @@ import { linkedContents, pageLinks, pageText, paragraphs, resolveDest, sketch, t
 import { readArt } from './pdf-art';
 import { readable, readLayout, type Figure, type PageInput, type Rect } from './pdf-layout';
 import { PageMap, TextMap, type Span } from './anchors';
-import { api, BOOK_URL, type Book, type Highlight, type OpenBook, type PdfIndex, type Pos } from './api';
+import { api, BOOK_URL, type Book, type Highlight, type OpenBook, type PdfIndex, type Pos, type Side } from './api';
 import { EDGE, MARGIN, placeColumn, THEMES, type Theme } from './design';
 import { Pointer } from './pointer';
 import { boxOf, flash, letterBoxes, makeSheet, paint, toLines, type BookView, type Layer, type Passage, type Shown, type Spot, type ViewEvents } from './view';
@@ -344,6 +344,11 @@ export class PdfView implements BookView {
       },
       blockAt: (layer, offset) => this.pages.find((p) => p.map?.root === layer.map.root)!.block(layer, offset),
       origin: () => ({ x: 0, y: 0 }),
+      // The white edges of the page count too.
+      marginAt: (x) => {
+        const share = (x + this.scroller.scrollLeft - this.host.getBoundingClientRect().left - this.left) / this.width;
+        return share < 0.12 ? 'left' : share > 0.88 ? 'right' : null;
+      },
       blank: () => events.select(null),
     });
   }
@@ -525,6 +530,26 @@ export class PdfView implements BookView {
 
   boxOf(at: Spot) {
     return boxOf(this.layer(at.section, at)?.map.range(at) ?? null, { x: 0, y: 0 });
+  }
+
+  pointerAt() { return this.pointer.place(); }
+
+  textAt(y: number, side: Side): Spot | null {
+    let best: { page: Page; node: Text; far: number } | null = null;
+    for (const page of this.pages) {
+      for (const node of page.map?.nodes ?? []) {
+        if (!node.data.trim()) continue;
+        const box = node.parentElement!.getBoundingClientRect();
+        // Of two columns, the one beside the note.
+        const aside = side === 'left' ? box.left - this.left : this.left + this.width - box.right;
+        const far = Math.abs((box.top + box.bottom) / 2 - y) + aside / 100;
+        if (!best || far < best.far) best = { page, node, far };
+      }
+    }
+    const layer = best?.page.layerAt(best.node);
+    if (!best || !layer) return null;
+    const start = layer.map.offset(best.node, 0);
+    return { section: layer.section, start, end: Math.min(layer.map.length, start + Math.min(60, best.node.data.length)) };
   }
 
   passage(at: Spot): Passage | null {

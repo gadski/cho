@@ -273,7 +273,8 @@ impl Assistant {
             .filter(|h| !chat.highlights.contains(&h.id))
             .map(|h| {
                 let note = if h.note.is_empty() { String::new() } else { format!(" | the reader's note: {}", esc(&h.note)) };
-                format!("[{}] {}{note}", esc(h.chapter.as_deref().unwrap_or("")), esc(&h.text))
+                let text = if h.text.is_empty() { "(on the page, about no single passage)".into() } else { esc(&h.text) };
+                format!("[{}] {text}{note}", esc(h.chapter.as_deref().unwrap_or("")))
             })
             .collect();
         tag("highlights", &highlights.join("\n"));
