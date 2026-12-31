@@ -112,6 +112,13 @@ fn talks_to_claude_code() {
     let sent = desk.heard("message").last().unwrap().as_str().unwrap().to_string();
     assert!(sent.contains("<selection>\nAlpha beta gamma.") && sent.contains("<task>") && sent.ends_with("Beta &lt;matters> most"), "{sent}");
 
+    // A note on the page has no passage. The line beside it goes along, but is not kept as what the note is about.
+    let note = json!({ "page": PAGE, "text": "Read again", "beside": { "section": 0, "start": 0, "end": 17 }, "comment": true, "ahead": false });
+    let (said, _) = desk.call("chat.ask", note).unwrap();
+    assert_eq!((said[0]["text"].as_str(), &said[0]["quote"]), (Some("Read again"), &json!(null)));
+    let sent = desk.heard("message").last().unwrap().as_str().unwrap().to_string();
+    assert!(sent.contains("<beside>\nAlpha beta gamma.") && !sent.contains("<selection>\n") && sent.contains("about no single passage"), "{sent}");
+
     // Asked to tell anyway, a copy of the conversation gets the unread passage.
     let runs = desk.heard("args").len();
     let (told, _) = desk.call("chat.tell", json!({ "page": PAGE, "message": new[1]["id"] })).unwrap();

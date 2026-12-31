@@ -98,6 +98,9 @@ Notes look as if the reader wrote them into the book with a pencil. `ui/src/Penc
 the text and moves with it, so the page itself is not changed. `ui/src/lib/pencil.ts` draws the lines and places the words.
 The id of a note is the seed of its lines, so they look the same each time. Without a margin only the underline is shown.
 A note goes to the margin that its sentence is nearer to. The left margin is used only if the window is wide enough.
+Words that the reader highlights in a note are stored in its text as `==words==` (`ui/src/lib/marks.ts`), which many Markdown editors also show as a highlight.
+The reader never sees the signs: the field for the note holds plain text and the marks move with it. An older cho shows them.
+cho gets a note on the page without a `quote`. The line beside it goes along as `beside`, only to say where the note stands.
 
 To avoid spoilers, ask for text only up to `position`, and search with `scope: "read"`.
 Offsets count in the stored text (`Core::section_text`). `Core::text` and `book.text` return text for

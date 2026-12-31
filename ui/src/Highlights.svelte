@@ -1,9 +1,11 @@
 <script lang="ts">
   import { api, BARE, onPage, saveText, type Highlight } from './lib/api';
   import { deleteWithUndo } from './lib/actions';
+  import { parse } from './lib/marks';
   import { toast } from './lib/toast.svelte';
   import Icon from './Icon.svelte';
   import Note from './Note.svelte';
+  import Words from './Words.svelte';
 
   let { only, open }: { only: string | null; open: (h: Highlight) => void } = $props();
 
@@ -62,7 +64,7 @@
           {#if editing === h.id}
             <Note highlight={h} focus done={async () => { editing = null; await refresh(); }} />
           {:else if h.note}
-            <p class="own">{h.note}</p>
+            <p class="own"><Words note={parse(h.note)} /></p>
           {/if}
           <div class="foot mute">
             <span>{onPage(h) ? 'On the page, ' : ''}{h.bookTitle}{h.chapter ? `, ${h.chapter}` : ''}</span>

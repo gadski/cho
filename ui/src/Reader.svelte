@@ -253,7 +253,7 @@
     const command = e.metaKey || e.ctrlKey;
     // Shift with arrows extends a selection. Enter and Space press a focused button.
     if (e.altKey || (e.shiftKey && e.key.startsWith('Arrow'))) return;
-    if (e.key === ' ' && (e.target as Element | null)?.matches?.('button')) return;
+    if (e.key === ' ' && (e.target as Element | null)?.matches?.('button, [role=button]')) return;
     const actions: Record<string, () => void> = command
       ? {
           KeyF: () => toggle('search'),
@@ -305,8 +305,8 @@
   const page = (): Page => ({ section: place!.section, start: place!.start, end: place!.end });
 
   let cards = 0;
-  function openCard(kind: Card['kind'], at: Quote, box: Box, comment?: string, part?: number) {
-    card = { key: `card-${++cards}`, kind, at, box, comment, part };
+  function openCard(kind: Card['kind'], at: Quote | null, box: Box, more: Pick<Card, 'comment' | 'part' | 'beside'> = {}) {
+    card = { key: `card-${++cards}`, kind, at, box, ...more };
     cardTall = 0;
     cardThinking = false;
     active = null;
@@ -323,7 +323,13 @@
     const { section, start, end, text, box } = at;
     if (kind === 'explain' || kind === 'translate') hint.asked(text);
     if (kind === 'ask' && chat) quote = { section, start, end, text };
-    else openCard(kind, { section, start, end, text }, box, comment);
+    else openCard(kind, { section, start, end, text }, box, { comment });
+  }
+  /** Asks cho about a note. One on the page has no passage, only a line that it stands beside. */
+  function think(note: string) {
+    if (passage) return about('opinion', note);
+    const { section, start, end } = marked!;
+    openCard('opinion', null, active!.box, { comment: note, beside: { section, start, end } });
   }
 
   function toggleChat() {
@@ -339,7 +345,7 @@
     settings = await assist.settings(change);
   }
 
-  $effect(() => view?.mark(card?.at ?? quote));
+  $effect(() => view?.mark(card ? card.at : quote));
 
   let turnTimer: ReturnType<typeof setTimeout> | undefined;
   function turned() {
@@ -374,7 +380,7 @@
     if (!moment) return toggleChat();
     const { part, moment: m, box } = moment;
     void assist.momentShown({ book: id, part }, m.index, true);
-    openCard(m.ask ? 'question' : 'comment', { section: m.section, start: m.start, end: m.end, text: m.text }, box, m.comment, part);
+    openCard(m.ask ? 'question' : 'comment', { section: m.section, start: m.start, end: m.end, text: m.text }, box, { comment: m.comment, part });
   }
 
   /** True when the page is the last of a chapter whose summary is ready or under way. */
@@ -560,7 +566,7 @@
     place: onPlace,
     select: (s: Selected | null) => {
       // The layout can move under an open card, which then only follows its passage.
-      if (s && card && s.section === card.at.section && s.start === card.at.start && s.end === card.at.end) {
+      if (s && card?.at && s.section === card.at.section && s.start === card.at.start && s.end === card.at.end) {
         card = { ...card, box: s.box };
       } else card = null;
       selected = s;
@@ -737,7 +743,8 @@
 
 {#if view && !status}
   {#key view}
-    <Pencil {view} notes={highlights} {drawn} margin={place?.margin ?? null} before={place?.before ?? 0} top={settings?.charm === false ? 4 : REST_TOP - 6} editing={active?.id ?? null} {covered} bind:written open={openNote} />
+    <Pencil {view} notes={highlights} {drawn} margin={place?.margin ?? null} before={place?.before ?? 0} top={settings?.charm === false ? 4 : REST_TOP - 6} editing={active?.id ?? null} {covered} bind:written open={openNote}
+      change={(h, note) => void api.updateHighlight(h.id, { note }).then(refreshHighlights).catch(failed)} />
   {/key}
 {/if}
 
@@ -764,7 +771,7 @@
 {:else if active && marked}
   {const h = $derived(marked)}
   <div class={['card menu mark', strip && 'strip']} role="group" aria-label={onPage(h) ? 'Note' : h.color === BARE ? 'Comment' : 'Highlight'} style={beside(active.box, markTall, atLeft)} bind:clientHeight={markTall}>
-    {#key h.id}<Note highlight={h} focus={active.fresh} done={refreshHighlights} opinion={passage && ((note) => about('opinion', note))} />{/key}
+    {#key h.id}<Note highlight={h} focus={active.fresh} done={refreshHighlights} opinion={think} />{/key}
     {#if passage}
       <div>
         <button class="btn" onclick={() => about('explain')}>Explain</button>
@@ -774,7 +781,7 @@
     {/if}
     <div>
       {#if passage}<button class="btn mute" onclick={() => copy(h.text)}>Copy</button>{/if}
-      {#if h.color === BARE}<button class="btn mute" onclick={() => colour(h)}>Highlight</button>{/if}
+      {#if h.color === BARE}<button class="btn mute" onclick={() => colour(h)}>Highlight passage</button>{/if}
       <button class="btn mute" onclick={removeActive}>{onPage(h) ? 'Remove note' : h.color === BARE ? 'Remove comment' : 'Remove highlight'}</button>
     </div>
   </div>

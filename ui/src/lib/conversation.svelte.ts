@@ -12,7 +12,9 @@ interface Pending {
 
 export interface Question {
   text: string; quote?: Quote | null; about?: string;
-  /** The text is the reader's comment on the quote, and cho says what it thinks of it. */
+  /** The line beside a comment that is about no passage. */
+  beside?: Omit<Quote, 'text'>;
+  /** The text is the reader's comment on the quote or on the page, and cho says what it thinks of it. */
   comment?: boolean;
   /** The text answers cho's question, which is in `about`. This is the chapter it belongs to. */
   thought?: number;
@@ -41,10 +43,10 @@ export class Conversation {
   }
 
   /** Returns the new messages. Throws when there is no answer, and then nothing was added. */
-  ask(owner: string, page: Page, { text, quote = null, about, comment, thought }: Question): Promise<Message[]> {
+  ask(owner: string, page: Page, { text, quote = null, beside, about, comment, thought }: Question): Promise<Message[]> {
     return this.run(owner, text, quote, (job, on) => {
       const at = quote ? { section: quote.section, start: quote.start, end: quote.end } : undefined;
-      return assist.ask({ book: this.book, page, text, quote: at, about, comment, thought, ahead: this.ahead, job }, on);
+      return assist.ask({ book: this.book, page, text, quote: at, beside, about, comment, thought, ahead: this.ahead, job }, on);
     });
   }
 

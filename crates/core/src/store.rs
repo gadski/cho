@@ -1288,7 +1288,8 @@ impl Core {
         Ok(all
             .into_iter()
             .filter(|h| {
-                let hay = format!("{} {} {}", h.text, h.note, h.book_title).to_lowercase();
+                // `==` stands around words that the reader highlighted in the note.
+                let hay = format!("{} {} {}", h.text, h.note.replace("==", ""), h.book_title).to_lowercase();
                 words.iter().all(|w| hay.contains(w))
             })
             .collect())
