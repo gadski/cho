@@ -228,7 +228,7 @@ impl Assistant {
 
             "chat.list" => self.chat_list(&book()?, arg(p, "page")?)?,
             "chat.ask" => json!(self.ask(&serde_json::from_value(p.clone()).map_err(|e| AiError::other(e.to_string()))?, stop, out)?),
-            "chat.tell" => json!(self.tell(&book()?, arg(p, "page")?, arg(p, "message")?, stop, out)?),
+            "chat.tell" => json!(self.tell(&book()?, arg(p, "page")?, arg(p, "message")?, p["small"] == true, stop, out)?),
             "chat.clear" => {
                 self.clear_chat(&book()?)?;
                 Value::Null

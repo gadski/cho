@@ -20,6 +20,9 @@ export interface Question {
   thought?: number;
 }
 
+/** Only the chat panel has room for a long answer. A card always gets a short one. */
+const small = (owner: string) => owner !== 'chat';
+
 export class Conversation {
   messages = $state.raw<Message[]>([]);
   knows = $state('');
@@ -46,14 +49,14 @@ export class Conversation {
   ask(owner: string, page: Page, { text, quote = null, beside, about, comment, thought }: Question): Promise<Message[]> {
     return this.run(owner, text, quote, (job, on) => {
       const at = quote ? { section: quote.section, start: quote.start, end: quote.end } : undefined;
-      return assist.ask({ book: this.book, page, text, quote: at, beside, about, comment, thought, ahead: this.ahead, job }, on);
+      return assist.ask({ book: this.book, page, text, quote: at, beside, about, comment, thought, small: small(owner), ahead: this.ahead, job }, on);
     });
   }
 
   /** Answers a question from further ahead after all. */
   async tell(owner: string, page: Page, message: Message): Promise<Message[]> {
     const added = await this.run(owner, null, null, async (job, on) => [
-      await assist.tell({ book: this.book, page, message: message.id, job }, on),
+      await assist.tell({ book: this.book, page, message: message.id, small: small(owner), job }, on),
     ]);
     this.messages = this.messages.map((m) => (m.id === message.id ? { ...m, later: null } : m));
     return added;

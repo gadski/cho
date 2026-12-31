@@ -107,6 +107,11 @@ fn talks_to_claude_code() {
 
     assert!(sent.iter().all(|m| m.to_string().contains("<length>")), "a question asks for a short answer");
 
+    // In the small card an answer stays short, also when the reader asks for more.
+    desk.call("chat.ask", json!({ "page": PAGE, "text": "Tell me more", "small": true, "ahead": false })).unwrap();
+    let small = "also if the message below asks for more";
+    assert!(desk.heard("message").last().unwrap().to_string().contains(small) && !sent[0].to_string().contains(small));
+
     // A comment goes with its passage and the request for an opinion, and is kept as the reader wrote it.
     let opinion = json!({ "page": PAGE, "text": "Beta <matters> most", "quote": { "section": 0, "start": 0, "end": 17 }, "comment": true, "ahead": false });
     let (said, _) = desk.call("chat.ask", opinion).unwrap();
@@ -123,11 +128,12 @@ fn talks_to_claude_code() {
 
     // Asked to tell anyway, a copy of the conversation gets the unread passage.
     let runs = desk.heard("args").len();
-    let (told, _) = desk.call("chat.tell", json!({ "page": PAGE, "message": new[1]["id"] })).unwrap();
+    let (told, _) = desk.call("chat.tell", json!({ "page": PAGE, "message": new[1]["id"], "small": true })).unwrap();
     assert!(told["spoiler"].is_string(), "{told}");
     let run = desk.heard("args")[runs].to_string();
     assert!(run.contains("--fork-session") && run.contains("--no-session-persistence"));
-    assert!(desk.heard("message").last().unwrap().to_string().contains("butler"));
+    let sent = desk.heard("message").last().unwrap().to_string();
+    assert!(sent.contains("butler") && sent.contains(small));
     ask("And beta?").unwrap();
     assert!(!desk.heard("message").last().unwrap().to_string().contains("butler"));
 

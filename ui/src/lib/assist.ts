@@ -123,9 +123,9 @@ export const assist = {
   clearMemories: () => call<Memories>('memory.clear'),
 
   chat: (book: string, page: Page) => call<{ messages: Message[]; knows: string; gaps: boolean }>('chat.list', { book, page }),
-  ask: (p: { book: string; page: Page; text: string; quote?: Omit<Quote, 'text'>; beside?: Omit<Quote, 'text'>; about?: string; comment?: boolean; thought?: number; ahead: boolean; job: string }, on: On) =>
+  ask: (p: { book: string; page: Page; text: string; quote?: Omit<Quote, 'text'>; beside?: Omit<Quote, 'text'>; about?: string; comment?: boolean; thought?: number; small: boolean; ahead: boolean; job: string }, on: On) =>
     call<Message[]>('chat.ask', p, on),
-  tell: (p: { book: string; page: Page; message: number; job: string }, on: On) => call<Message>('chat.tell', p, on),
+  tell: (p: { book: string; page: Page; message: number; small: boolean; job: string }, on: On) => call<Message>('chat.tell', p, on),
   clearChat: (book: string) => call<null>('chat.clear', { book }),
 
   follow: (book: string, page: Page) => call<Follow>('follow', { book, page }),

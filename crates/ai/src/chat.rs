@@ -36,6 +36,9 @@ pub struct Ask {
     /// The text is the reader's own comment on the passage or the page, and they want to know what cho thinks of it.
     #[serde(default)]
     comment: bool,
+    /// Asked in the small card, where every answer is short.
+    #[serde(default)]
+    small: bool,
     /// The chapter whose question the reader answers. `about` is the question.
     thought: Option<usize>,
     /// The reader lifted the spoiler limit.
@@ -194,17 +197,17 @@ impl Assistant {
             if !text.is_empty() {
                 out(json!({ "next": true }));
             }
-            new.push(self.spoiler(book, ask.page, &ask.text, &words, stop, out)?);
+            new.push(self.spoiler(book, ask.page, &ask.text, &words, ask.small, stop, out)?);
         }
         Ok(new)
     }
 
     /// The reader pressed "Tell me anyway" under an answer.
-    pub(crate) fn tell(&self, book: &str, page: Page, id: i64, stop: &Stop, out: Out) -> Result<Message> {
+    pub(crate) fn tell(&self, book: &str, page: Page, id: i64, small: bool, stop: &Stop, out: Out) -> Result<Message> {
         let words = self.store.message(id)?.later.unwrap_or_default();
         let messages = self.store.messages(book)?;
         let question = messages.iter().rev().find(|m| m.id < id && m.who == "reader").map(|m| m.text.clone()).unwrap_or_default();
-        let answer = self.spoiler(book, page, &question, &words, stop, out)?;
+        let answer = self.spoiler(book, page, &question, &words, small, stop, out)?;
         self.store.answered_later(id)?;
         Ok(answer)
     }
@@ -328,7 +331,7 @@ impl Assistant {
             tag("task", &prompts::opinion(quote.is_some()));
         }
         if ask.thought.is_none() && !ask.comment {
-            tag("length", prompts::BRIEF);
+            tag("length", if ask.small { prompts::SMALL } else { prompts::BRIEF });
         }
         m.push('\n');
         m.push_str(&esc(ask.text.trim()));
@@ -393,7 +396,7 @@ impl Assistant {
     }
 
     /// Answers one question from unread text, in a copy of the conversation.
-    fn spoiler(&self, book: &str, page: Page, question: &str, words: &str, stop: &Stop, out: Out) -> Result<Message> {
+    fn spoiler(&self, book: &str, page: Page, question: &str, words: &str, small: bool, stop: &Stop, out: Out) -> Result<Message> {
         let parts = self.parts(book)?;
         let sections = self.core.sections(book)?;
         let whole: Vec<Range> = sections.iter().enumerate().map(|(i, s)| (i, 0, s.len)).filter(|r| r.2 > 0).collect();
@@ -412,6 +415,7 @@ impl Assistant {
         for p in ordered {
             m.push_str(&format!("<passages>\n[{}]\n{}</passages>\n", esc(&tidy(&parts[p.part].title)), esc(&p.text)));
         }
+        m.push_str(&format!("<length>\n{}\n</length>\n", if small { prompts::SMALL } else { prompts::BRIEF }));
         m.push_str(&format!("\nAnswer this question, using the passages. If they do not answer it, say that you did not find it in the rest of the book. {}", esc(question)));
 
         let chat = self.current_chat(book)?;
