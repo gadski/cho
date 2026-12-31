@@ -1,6 +1,6 @@
 // What the reader needs from a book view. EPUB and PDF each implement it.
 import type { Places, Span } from './anchors';
-import { BARE, type Highlight, type Pos } from './api';
+import { BARE, onPage, type Highlight, type Pos, type Side } from './api';
 import type { Size, Theme } from './design';
 
 export interface Style { theme: Theme | 'system'; size: Size; zoom: number }
@@ -18,6 +18,8 @@ export interface Line {
   base: number; middle: number;
   /** Where the text of the whole line ends. An arrow from the margin comes this far. Infinity when other text is in its way. */
   edge: number;
+  /** The same at the left: where the text of the whole line begins, or -Infinity. */
+  start: number;
 }
 
 /** The lines of a passage that are on screen, from the top. */
@@ -40,6 +42,8 @@ export interface Place {
   first: boolean; last: boolean;
   /** Where the free margin begins in window coordinates, or null if the window is too narrow. */
   margin: number | null;
+  /** Where the text begins in window coordinates. Everything to the left of it is free. */
+  before: number;
   /** The strip at the right edge of the window is free. A PDF page that is zoomed in covers it. */
   gutter: boolean;
   /** More text on screen: a printed page can hold the end of one chapter and the start of another. */
@@ -51,6 +55,8 @@ export interface ViewEvents {
   place(place: Place, moved: boolean): void;
   select(selected: Selected | null): void;
   highlight(id: string, box: Box): void;
+  /** A double click in an empty margin, at a height in the window. */
+  margin(side: Side, y: number): void;
   link(href: string, section: number): void;
   /** Text was drawn or changed its place, so what is written beside it must follow. */
   drawn(): void;
@@ -76,6 +82,10 @@ export interface BookView {
   /** Selects the sentence under the pointer. Returns false if there is none. */
   selectAtPointer(): boolean;
   clearSelection(): void;
+  /** The pointer, in the window. */
+  pointerAt(): { x: number; y: number } | null;
+  /** The text on screen that is nearest to a height in the window. A note on the page keeps its place by it. */
+  textAt(y: number, side: Side): Spot | null;
   /** Where a piece of text is in the window, or null when it is not drawn. */
   boxOf(at: Spot): Box | null;
   /** Tints the passage that an answer is about. */
@@ -110,7 +120,7 @@ export function paint(win: Window, layers: Layer[], all: Highlight[], asked: Spo
     .flatMap(({ map, section }) => spots.filter((s) => s.section === section).map((s) => map.range(s)))
     .filter((r) => r !== null);
   show(w, 'cho-ask', find(asked ? [asked] : []));
-  show(w, 'cho-mark', find(all.filter((h) => h.color !== BARE)), 1); // A saved sentence stays yellow while cho talks about it.
+  show(w, 'cho-mark', find(all.filter((h) => h.color !== BARE && !onPage(h))), 1); // A saved sentence stays yellow while cho talks about it.
 }
 
 export function makeSheet(): HTMLElement {
@@ -152,7 +162,7 @@ export function toLines(boxes: Box[], origin: { x: number; y: number } = { x: 0,
   return lines.map((l) => {
     const [left, right, top, bottom] = [l.left - origin.x, l.right - origin.x, l.top - origin.y, l.bottom - origin.y];
     const tall = bottom - top;
-    return { left, right, top, bottom, base: top + tall * 0.77, middle: top + tall * 0.58, edge: right };
+    return { left, right, top, bottom, base: top + tall * 0.77, middle: top + tall * 0.58, edge: right, start: left };
   });
 }
 

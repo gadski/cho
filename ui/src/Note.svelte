@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { api, BARE, type Highlight } from './lib/api';
+  import { api, BARE, onPage, type Highlight } from './lib/api';
   import { takeFocus } from './lib/focus';
   import { toast } from './lib/toast.svelte';
 
@@ -18,7 +18,7 @@
   let gone = false;
   let bare = false;
   $effect.pre(() => {
-    if (highlight) bare = highlight.color === BARE;
+    if (highlight) bare = highlight.color === BARE || !!onPage(highlight);
   });
 
   async function save() {
@@ -49,7 +49,7 @@
   });
 </script>
 
-<textarea class="note hand" rows="1" aria-label="Note" placeholder={highlight?.color === BARE ? 'Write a comment' : 'Add a note'} {@attach focus && takeFocus} bind:value={text}
+<textarea class="note" rows="1" aria-label="Note" placeholder={highlight?.color === BARE ? 'Write a comment' : highlight && onPage(highlight) ? 'Write on the page' : 'Add a note'} {@attach focus && takeFocus} bind:value={text}
   onblur={leave}
   onkeydown={(e) => {
     e.stopPropagation();

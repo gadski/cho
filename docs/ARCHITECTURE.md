@@ -91,10 +91,13 @@ and at least 0.7 seconds. "Mark as read up to this page" is for books read elsew
 | `settings.get`, `.set` | Any JSON value by key. |
 
 A comment without a highlight is stored as a highlight with the colour `none`. An older cho shows it in yellow.
+A note on the page, about no sentence, has the colour `page-left` or `page-right`. Its range is only the line beside it, which keeps it in place
+when the text size changes. The core returns it with an empty `text`, so nothing quotes or explains that line. An older cho shows the line in yellow.
 
 Notes look as if the reader wrote them into the book with a pencil. `ui/src/Pencil.svelte` puts them on the `sheet` of a view, which lies over
 the text and moves with it, so the page itself is not changed. `ui/src/lib/pencil.ts` draws the lines and places the words.
 The id of a note is the seed of its lines, so they look the same each time. Without a margin only the underline is shown.
+A note goes to the margin that its sentence is nearer to. The left margin is used only if the window is wide enough.
 
 To avoid spoilers, ask for text only up to `position`, and search with `scope: "read"`.
 Offsets count in the stored text (`Core::section_text`). `Core::text` and `book.text` return text for
@@ -117,6 +120,7 @@ as `POST /api/assist/<method>`. The interface side starts in `ui/src/lib/assist.
 | `reading.rs` | What the reader has seen, and search in the rest. |
 | `chat.rs` | The conversation about a book, and answers from further ahead. |
 | `chapters.rs` | Main points, quiz, the charm's comments and the questions about the reader's thoughts, prepared once 10% of a chapter is read. |
+| `memory.rs` | What cho remembers about the reader and from each book, if the reader wants it. |
 | `words.rs` | The vocabulary: which translations are words, their sentences, and the files for Anki and spreadsheets. |
 | `dictionary.rs` | What the dictionaries of the Mac say about a word, and the language of a word. |
 | `repair.rs` | Checks of doubtful PDF pages. |
@@ -136,6 +140,12 @@ Rules that are easy to break:
 - `words` is made on first use, together with the words among older answers. `user_version` stays 1, so an older cho still opens the file.
 - `sentences` in `text.rs` finds the same sentence as `sentences` in `anchors.ts`. Change them together.
 - The Anki file names each note by the id of its word. Never change how that id is made, or a second import doubles every card.
+- **Memory is off by default** (`Settings::memory`). While it is off, nothing is looked at and nothing is told.
+  With it on, `follow` looks at a book when the reader is in another chapter, and `open` looks at the other books once more.
+  Only lines that were not seen before are sent (`memory_books.seen` holds their marks), so a deleted memory does not come back from old notes.
+  Answers from further ahead are never looked at.
+- A change by the reader must go through `reader_changes_memory`. It stops what is under way from being kept, and ends the conversations
+  that were told the old memories. Comments already prepared for a chapter stay as they are.
 - A book without contents gets questions but no main points or quiz, because its parts are cut at arbitrary places.
 - A PDF scrolls, so its chapter end does not take over the page. The footer offers it once the next chapter begins.
 - cho asks what the reader thinks: in the margin, where a comment has `ask`, and at the chapter end (`ui/src/Thought.svelte`). These questions have no right answer, so

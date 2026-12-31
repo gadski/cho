@@ -9,6 +9,7 @@ mod chat;
 mod claude;
 pub mod dictionary;
 pub mod keys;
+mod memory;
 mod prompts;
 mod provider;
 mod reading;
@@ -31,6 +32,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use store::{Quote, Store, Word};
@@ -59,6 +61,8 @@ pub struct Settings {
     pub charm: bool,
     /// Whether chapters are prepared without being asked.
     pub prepare: bool,
+    /// Whether cho remembers the reader across books. Only the reader switches this on.
+    pub memory: bool,
 }
 
 impl Default for Settings {
@@ -70,6 +74,7 @@ impl Default for Settings {
             explain_in: "the language of the book".into(),
             charm: true,
             prepare: true,
+            memory: false,
         }
     }
 }
@@ -88,6 +93,12 @@ pub struct Assistant {
     failed: Mutex<HashMap<String, (AiError, Instant)>>,
     /// Whether the vocabulary has the words from before it existed.
     words_ready: Mutex<bool>,
+    /// Whether new notes are being looked at for the memories.
+    remembering: AtomicBool,
+    /// Grows when the reader changes the memories, so that nothing made from the old ones is kept.
+    memory_version: AtomicU64,
+    /// Held while memories change.
+    memory_writing: Mutex<()>,
 }
 
 fn arg<T: DeserializeOwned>(params: &Value, name: &str) -> Result<T> {
@@ -110,6 +121,9 @@ impl Assistant {
             preparing: Mutex::default(),
             failed: Mutex::default(),
             words_ready: Mutex::default(),
+            remembering: AtomicBool::default(),
+            memory_version: AtomicU64::default(),
+            memory_writing: Mutex::default(),
         });
         let weak = Arc::downgrade(&this);
         let moving = weak.clone();
@@ -182,6 +196,7 @@ impl Assistant {
             }
             "open" => {
                 lock(&self.parts).remove(&book()?);
+                let _ = self.finish_memories(&book()?).map_err(|e| eprintln!("The memories were not updated: {e:?}"));
                 let this = self.clone();
                 std::thread::spawn(move || this.warm_up());
                 Value::Null
@@ -236,6 +251,9 @@ impl Assistant {
                 self.store.save_quiz_answer(&book()?, &self.part(&book()?, arg(p, "part")?)?.text_hash, &question, &answer, &verdict)?;
                 Value::Null
             }
+            "memory.list" => self.memory_list()?,
+            "memory.edit" => self.edit_memory(arg(p, "id")?, &arg::<String>(p, "text")?)?,
+            "memory.clear" => self.clear_memory()?,
             "pdf.check" => json!(self.check_page(&book()?, arg(p, "page")?, &arg::<HashMap<usize, String>>(p, "sketches")?, stop)?),
             "quiz.grade" => self.grade(&book()?, arg(p, "part")?, &arg::<String>(p, "answer")?, stop)?,
             "moment.shown" => {
@@ -259,7 +277,9 @@ impl Assistant {
             all[k] = v.clone();
         }
         let new: Settings = serde_json::from_value(all).map_err(|e| AiError::other(e.to_string()))?;
-        self.core.set_setting(SETTINGS, &json!(new))?;
+        let save = || Ok(self.core.set_setting(SETTINGS, &json!(new))?);
+        // Switched off, conversations must lose the memories too.
+        if old.memory && !new.memory { self.reader_changes_memory(save)? } else { save()? }
         if (new.provider, &new.model) != (old.provider, &old.model) {
             self.reconnect();
         }

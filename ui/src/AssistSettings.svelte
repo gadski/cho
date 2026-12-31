@@ -1,13 +1,15 @@
 <script lang="ts">
-  import { onMount, setContext } from 'svelte';
+  import { getContext, onMount, setContext } from 'svelte';
   import { openUrl } from './lib/api';
-  import { assist, KEYS_URL, type Provider, type Settings, type Status } from './lib/assist';
+  import { assist, KEYS_URL, MEMORY_ABOUT, type Provider, type Settings, type Status } from './lib/assist';
   import Problem from './Problem.svelte';
 
   let { settings, change, clear }: { settings: Settings; change: (c: Partial<Settings>) => Promise<unknown>; clear: () => void } = $props();
 
   const LANGUAGES = ['Russian', 'English', 'Ukrainian', 'German', 'French', 'Spanish', 'Italian', 'Portuguese', 'Polish', 'Chinese', 'Japanese'];
   const MODELS = [['claude-opus-5-6', 'Best answers', 'Opus 5.6'], ['claude-sonnet-5-6', 'Lighter', 'Sonnet 5.6, about half the cost']] as const;
+
+  const memories = getContext<(() => void) | undefined>('memories');
 
   let status = $state.raw<Status | null>(null);
   let checking = $state(false);
@@ -116,6 +118,13 @@
       <input type="checkbox" checked={settings.charm} onchange={(e) => change({ charm: e.currentTarget.checked })} /></label>
     <label class="row">Prepare main points and a quiz early in each chapter
       <input type="checkbox" checked={settings.prepare} onchange={(e) => change({ prepare: e.currentTarget.checked })} /></label>
+  </section>
+  <section>
+    <h3>Memory</h3>
+    <label class="row">Remember me across books
+      <input type="checkbox" checked={settings.memory} onchange={(e) => change({ memory: e.currentTarget.checked })} /></label>
+    <p class="mute">{MEMORY_ABOUT}</p>
+    {#if memories}<button class="btn outline" onclick={memories}>See what cho remembers</button>{/if}
   </section>
   <section>
     <h3>This conversation</h3>

@@ -24,7 +24,10 @@ export interface Word extends Omit<Quote, 'text'> {
 /** What the dictionaries of the Mac say about a word. Without a source, none has it. */
 export interface Meaning { word: string; source: string | null; entries: Entry[] }
 export interface Entry { headword: string; pronunciation: string | null; groups: { part: string; senses: string[] }[] }
-export interface Settings { provider: Provider; model: string; translateTo: string; explainIn: string; charm: boolean; prepare: boolean }
+export interface Settings { provider: Provider; model: string; translateTo: string; explainIn: string; charm: boolean; prepare: boolean; /** Off until the reader switches it on. */ memory: boolean }
+/** One sentence that cho remembers. `own` ones were written by the reader, and cho leaves them alone. */
+export interface Memory { id: number; text: string; own: boolean }
+export interface Memories { on: boolean; reader: Memory[]; books: { book: string; title: string; memories: Memory[] }[] }
 interface Window5h { utilization: number; resetsAt: number }
 export interface Status {
   error: Problem | null; settings: Settings;
@@ -114,6 +117,11 @@ export const assist = {
   restoreWord: (id: string) => call<null>('words.restore', { id }),
   exportWords: (book: string | null, format: 'csv' | 'anki') => call<string>('words.export', { book, format }),
 
+  memories: () => call<Memories>('memory.list'),
+  /** An empty text deletes the memory. */
+  editMemory: (id: number, text: string) => call<Memories>('memory.edit', { id, text }),
+  clearMemories: () => call<Memories>('memory.clear'),
+
   chat: (book: string, page: Page) => call<{ messages: Message[]; knows: string; gaps: boolean }>('chat.list', { book, page }),
   ask: (p: { book: string; page: Page; text: string; quote?: Omit<Quote, 'text'>; about?: string; comment?: boolean; thought?: number; ahead: boolean; job: string }, on: On) =>
     call<Message[]>('chat.ask', p, on),
@@ -168,3 +176,5 @@ export const needsSetup = (e: unknown) => kind(e) === 'not_installed';
 export const needsCredit = (e: unknown) => kind(e) === 'billing';
 /** Whether another way to connect would help. */
 export const needsConnection = (e: unknown) => ['not_installed', 'signed_out', 'no_key', 'bad_key'].includes(kind(e) ?? '');
+/** What the memory does, beside its switch. */
+export const MEMORY_ABOUT = 'After each chapter, cho notes what your highlights, comments, questions and quiz answers say about you and the book, including the ones you made before. It can then connect the next book with them. The memories are kept on this Mac and go to Claude with your questions.';

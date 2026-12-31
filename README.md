@@ -25,7 +25,7 @@ You can switch its comments off in the settings.
 
 ## What it does
 
-**Reading.** EPUB and PDF, with contents, search, highlights and notes. A PDF can be read as a book or as its original pages. If some pages may look wrong as a book, often because of a table, cho offers to have Claude check them. There are three text sizes and three themes: day, sepia and night. You can also comment on a sentence without highlighting it, and ask cho what it thinks of your comment. Your notes appear in the margin as if written in pencil, with a wavy line under the sentence and an arrow to it. Click one to change it. In a narrow window only the line is shown, and a click on the sentence opens the note. You can save your highlights and comments as a Markdown file.
+**Reading.** EPUB and PDF, with contents, search, highlights and notes. A PDF can be read as a book or as its original pages. If some pages may look wrong as a book, often because of a table, cho offers to have Claude check them. There are three text sizes and three themes: day, sepia and night. You can also comment on a sentence without highlighting it, and ask cho what it thinks of your comment. Your notes appear in the margins, on the side nearer to the sentence, as if written in pencil, with a wavy line under the sentence and an arrow to it. Click one to change it. To write on the page itself, about no sentence, double-click an empty margin. In a narrow window only the line is shown, or a star for a note on the page, and a click opens the note. You can save your highlights and comments as a Markdown file.
 
 ![Notes in the margin, written in pencil](docs/images/notes.png)
 
@@ -48,6 +48,8 @@ You can switch its comments off in the settings.
 **After a chapter.** You get the main points and a short quiz. If you disagree with a point, argue with it. Nothing changes until you accept. To come back to them later, open **Contents** and choose **Points and quiz** beside the chapter. This needs a book with a table of contents.
 
 ![A quiz question with the right answer explained](docs/images/quiz.png)
+
+**Let cho remember you.** This is off until you switch on **Remember me across books**, under **Memory** in the library. After each chapter, cho then keeps a few short sentences: some about you, such as your goals and interests, and some about what you took from this book. It uses them in later chats and comments, so it can connect a new book with one you read before. You can read, change and delete every sentence there.
 
 The screenshots show excerpts from the *Meditations* of Marcus Aurelius, translated by George Long and Meric Casaubon (both public domain).
 
@@ -148,6 +150,7 @@ cho keeps the key in the Keychain of your Mac. **Remove key** deletes it from th
 | <kbd>→</kbd> or <kbd>Space</kbd>, <kbd>←</kbd> | Next page, previous page |
 | <kbd>H</kbd> | Highlight the sentence, or remove its highlight |
 | <kbd>M</kbd> | Comment on the sentence without highlighting it |
+| <kbd>N</kbd> | Write on the page, beside the pointer or at the top of the margin |
 | <kbd>E</kbd>, <kbd>T</kbd>, <kbd>A</kbd> | Explain, translate, ask |
 | <kbd>R</kbd> | Read the selection aloud, or stop |
 | <kbd>D</kbd> | Discuss the book |
@@ -164,6 +167,7 @@ cho keeps the key in the Keychain of your Mac. **Remove key** deletes it from th
 - When you use the AI, book text goes to Anthropic through your own Claude account or API key. An explanation sends the sentence and the text around it. The chat sends what you have read and your highlights, and later passages only when you ask for them.
 - When you let Claude check doubtful pages of a PDF, cho sends the text of those pages and the pages beside them. It asks you first, once for each book.
 - To prepare the main points and quiz, cho sends the whole chapter once you have read a tenth of it. You can turn this off.
+- If you switch on the memory, cho sends your highlights, comments, questions, your answers to its questions and the quiz, and changed points to Claude after each chapter, to make memories of them. The memories are kept on your Mac and go to Claude with your questions, also in other books. cho tells Claude to leave out health, sexuality, religion, politics and private facts about other people. When you change or delete a memory, or switch the memory off, cho also ends the conversations that held it.
 - cho keeps your conversations and your answers to its questions on your Mac. Claude Code keeps its own copy, which cho deletes when you start a new conversation or remove the book.
 - cho asks GitHub for the number of the newest version when it opens, and once a day while it is open. It downloads that version only when you click. The request says nothing about you or your books, but GitHub sees your IP address, as any website does.
 - cho has no sign-in of its own and does not read your Claude login. An API key is stored only in the macOS Keychain.
