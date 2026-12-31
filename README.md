@@ -6,7 +6,7 @@
   <a href="LICENSE">MIT licence</a>
 </p>
 
-cho is a Mac app for reading EPUB and PDF books. A panda named cho sits in the margin. It explains and translates sentences, talks with you about what you have read, and quizzes you after a chapter. It takes care not to spoil what comes next.
+cho is a Mac app for reading EPUB and PDF books. A panda named cho sits in the margin. It explains and translates sentences, talks with you about what you have read, asks what you think, and quizzes you after a chapter. It takes care not to spoil what comes next.
 
 cho is young (version 0.1). [Download it for the Mac](https://github.com/gadski/cho/releases/latest/download/cho.dmg), then see [how to open it the first time](#install).
 
@@ -31,8 +31,6 @@ You can switch its comments off in the settings.
 
 **Explain and translate.** Click a sentence, then press <kbd>E</kbd> or <kbd>T</kbd>. The answer opens in the margin and never covers the text. You can translate into eleven languages.
 
-**Hear it.** Click the speaker beside a word, or press <kbd>R</kbd> to hear the selected sentence. cho uses a voice of your Mac, and picks a better one if you download it in **System Settings**. Press <kbd>R</kbd> again to stop.
-
 **Build a vocabulary.** Double-click a word, or drag over a short phrase, and press <kbd>T</kbd>. You get its meaning from the dictionary of your Mac, then the translation that fits this sentence and a short explanation. cho saves the translation with the sentence under **Vocabulary** in the library, where you can search, filter by book and jump back to the place. Export the list as a table (CSV) or for Anki. In Anki, choose **File**, then **Import**. When you import a newer file later, Anki adds only the new words.
 
 ![A sentence translated into Russian, in the night theme](docs/images/translate.png)
@@ -41,11 +39,17 @@ You can switch its comments off in the settings.
 
 ![The chat says that the book takes a question up later, and offers to tell anyway](docs/images/chat.png)
 
+**Say what you think.** cho also asks. When a place in a chapter deserves it, the panda opens its eyes with a question about your own view, and after the chapter there are two more, about details you have read. There are no right answers. cho keeps what you write with the chapter and tells you what it makes of it. You can leave any question alone.
+
+![The panda asks the reader a question beside a sentence of the book](docs/images/thoughts.png)
+
 **After a chapter.** You get the main points and a short quiz. If you disagree with a point, argue with it. Nothing changes until you accept. To come back to them later, open **Contents** and choose **Points and quiz** beside the chapter. This needs a book with a table of contents.
 
 ![A quiz question with the right answer explained](docs/images/quiz.png)
 
-The screenshots show excerpts from the *Meditations* of Marcus Aurelius, translated by George Long (public domain).
+**Let cho remember you.** This is off until you switch on **Remember me across books**, under **Memory** in the library. After each chapter, cho then keeps a few short sentences: some about you, such as your goals and interests, and some about what you took from this book. It uses them in later chats and comments, so it can connect a new book with one you read before. You can read, change and delete every sentence there.
+
+The screenshots show excerpts from the *Meditations* of Marcus Aurelius, translated by George Long and Meric Casaubon (both public domain).
 
 ## Install
 
@@ -146,7 +150,6 @@ cho keeps the key in the Keychain of your Mac. **Remove key** deletes it from th
 | <kbd>M</kbd> | Comment on the sentence without highlighting it |
 | <kbd>N</kbd> | Write on the page, beside the pointer or at the top of the margin |
 | <kbd>E</kbd>, <kbd>T</kbd>, <kbd>A</kbd> | Explain, translate, ask |
-| <kbd>R</kbd> | Read the selection aloud, or stop |
 | <kbd>D</kbd> | Discuss the book |
 | <kbd>C</kbd> | Contents |
 | <kbd>O</kbd> | Original pages of a PDF, on or off |
@@ -161,7 +164,8 @@ cho keeps the key in the Keychain of your Mac. **Remove key** deletes it from th
 - When you use the AI, book text goes to Anthropic through your own Claude account or API key. An explanation sends the sentence and the text around it. The chat sends what you have read and your highlights, and later passages only when you ask for them.
 - When you let Claude check doubtful pages of a PDF, cho sends the text of those pages and the pages beside them. It asks you first, once for each book.
 - To prepare the main points and quiz, cho sends the whole chapter once you have read a tenth of it. You can turn this off.
-- cho keeps your conversations on your Mac. Claude Code keeps its own copy, which cho deletes when you start a new conversation or remove the book.
+- If you switch on the memory, cho sends your highlights, comments, questions, your answers to its questions and the quiz, and changed points to Claude after each chapter, to make memories of them. The memories are kept on your Mac and go to Claude with your questions, also in other books. cho tells Claude to leave out health, sexuality, religion, politics and private facts about other people. When you change or delete a memory, or switch the memory off, cho also ends the conversations that held it.
+- cho keeps your conversations and your answers to its questions on your Mac. Claude Code keeps its own copy, which cho deletes when you start a new conversation or remove the book.
 - cho asks GitHub for the number of the newest version when it opens, and once a day while it is open. It downloads that version only when you click. The request says nothing about you or your books, but GitHub sees your IP address, as any website does.
 - cho has no sign-in of its own and does not read your Claude login. An API key is stored only in the macOS Keychain.
 

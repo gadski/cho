@@ -65,6 +65,7 @@ impl Assistant {
     /// Called as the reader turns pages. Starts the preparation of a chapter when it is time, and
     /// returns the comments whose sentence is on this page.
     pub(crate) fn follow(self: &Arc<Self>, book: &str, page: Page) -> Result<Value> {
+        let _ = self.follow_memory(book, page).map_err(|e| eprintln!("The memories were not updated: {e:?}"));
         let parts = self.parts(book)?;
         let Some((index, part)) = parts.iter().enumerate().rfind(|(_, p)| p.start <= page.last()).filter(|(_, p)| p.kind == Kind::Body) else {
             return Ok(json!({ "part": null, "status": "none", "moments": [] }));
@@ -91,7 +92,7 @@ impl Assistant {
                 let here = section == page.section && start >= page.start && end <= page.end;
                 if here && shown.len() < most && !shown.contains(&i) && m["value"].as_i64() >= Some(WORTH_SAYING) {
                     let text = self.core.text(book, Pos { section, offset: start }, Pos { section, offset: end })?;
-                    moments.push(json!({ "index": i, "section": section, "start": start, "end": end, "text": text, "comment": m["comment"] }));
+                    moments.push(json!({ "index": i, "section": section, "start": start, "end": end, "text": text, "comment": m["comment"], "ask": m["ask"] == true }));
                 }
             }
         }
@@ -122,6 +123,7 @@ impl Assistant {
             out["canUndo"] = json!(ready.can_undo);
             out["quiz"] = ready.material["quiz"].clone();
             out["open"] = ready.material["open"].clone();
+            out["thoughts"] = self.thoughts(book, &part, &ready.material)?;
         } else if out["status"] == "none" {
             out["error"] = json!(lock(&self.failed).get(&part.text_hash).map(|(e, _)| e.clone()));
         }
@@ -148,6 +150,36 @@ impl Assistant {
         Ok(())
     }
 
+    /// The questions about the reader's own thoughts, with the answers so far. Those that cho asked in the
+    /// margin follow, once they are answered. Null for a chapter that was prepared without questions.
+    fn thoughts(&self, book: &str, part: &Part, material: &Value) -> Result<Value> {
+        let Some(asked) = material["thoughts"].as_array() else { return Ok(Value::Null) };
+        let said = self.store.chapter_thoughts(book, &part.text_hash)?;
+        let with = |question: &Value, at: &Value| {
+            let said = said.iter().find(|t| t.question == *question);
+            json!({ "question": question, "at": at, "answer": said.map(|t| &t.answer), "reply": said.and_then(|t| t.reply.as_ref()) })
+        };
+        let mut out: Vec<Value> = asked.iter().map(|q| with(&q["question"], &q["at"])).collect();
+        for m in material["moments"].as_array().into_iter().flatten() {
+            if said.iter().any(|t| t.question == m["comment"]) {
+                out.push(with(&m["comment"], &m["at"]));
+            }
+        }
+        Ok(json!(out))
+    }
+
+    /// Finds questions for a chapter that an older cho prepared.
+    pub(crate) fn ask_thoughts(&self, book: &str, index: usize, stop: &Stop) -> Result<Value> {
+        let part = self.part(book, index)?;
+        let (mut found, _) = self.once(prompts::ASK_THOUGHTS, &prompts::thoughts_schema(), "low", &self.chapter_text(book, &part)?, stop)?;
+        self.check(book, &part, &mut found)?;
+        if found["thoughts"].as_array().is_none_or(|t| t.is_empty()) {
+            return Err(AiError::other("cho did not find a good question"));
+        }
+        self.store.add_questions(book, &part.text_hash, &found["thoughts"])?;
+        self.chapter(book, index)
+    }
+
     fn chapter_text(&self, book: &str, part: &Part) -> Result<String> {
         Ok(format!("<chapter title=\"{}\">\n{}\n</chapter>\n", esc(&part.title).replace('"', "'"), esc(&self.core.text_with_images(book, part.start, part.end)?)))
     }
@@ -162,8 +194,12 @@ impl Assistant {
             .map(|h| format!("[{}] {}", esc(h.chapter.as_deref().unwrap_or("")), esc(&h.text)))
             .collect();
         let saved = saved[saved.len().saturating_sub(40)..].join("\n");
+        let memory = match self.memory_text(book)? {
+            m if m.is_empty() => m,
+            m => format!("<memory>\n{}\n{m}\n</memory>\n", prompts::MEMORY_IN_COMMENTS),
+        };
         let message = format!(
-            "<book>{}, {}</book>\n<highlights>\n{saved}\n</highlights>\n{}",
+            "<book>{}, {}</book>\n<highlights>\n{saved}\n</highlights>\n{memory}{}",
             esc(&info.title), esc(&info.author), self.chapter_text(book, part)?,
         );
         let stop = Stop::default();
@@ -189,7 +225,7 @@ impl Assistant {
                 points.push(Point { id: format!("p{}", i + 1), text, basis: "text".into(), at: find(&p["quote"])?, original: None });
             }
         }
-        for (list, quote) in [("quiz", "quote"), ("moments", "after_quote")] {
+        for (list, quote) in [("quiz", "quote"), ("moments", "after_quote"), ("thoughts", "quote")] {
             let mut kept = vec![];
             for item in material[list].as_array().into_iter().flatten() {
                 let options = item["options"].as_array();

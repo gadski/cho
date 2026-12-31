@@ -95,6 +95,64 @@ CREATE TABLE words (
 );
 ";
 
+/// What the reader thinks, in answer to questions of cho. Made when the file is opened. `user_version`
+/// stays 1 for the same reason as above.
+const THOUGHTS: &str = "
+CREATE TABLE IF NOT EXISTS thoughts (
+    book TEXT NOT NULL,
+    hash TEXT NOT NULL,             -- of the chapter's text
+    question TEXT NOT NULL,
+    answer TEXT NOT NULL,
+    created_at INTEGER NOT NULL,    -- of the newest answer
+    reply TEXT,                     -- what cho said to it
+    PRIMARY KEY (book, hash, question)
+);
+";
+
+/// An answer of the reader to a question of cho.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Thought {
+    pub question: String,
+    pub answer: String,
+    pub reply: Option<String>,
+}
+
+/// Made when the file is opened. `user_version` stays 1 for the same reason.
+const MEMORY: &str = "
+CREATE TABLE IF NOT EXISTS memories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,   -- never used twice, because Claude refers to it
+    book TEXT,                      -- empty for what is true of the reader in every book
+    text TEXT NOT NULL,
+    own INTEGER NOT NULL DEFAULT 0, -- the reader wrote it, so cho does not change it
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS memory_books (   -- books that were looked at
+    book TEXT PRIMARY KEY,
+    chapter TEXT,                   -- hash of the chapter the reader was in
+    seen TEXT NOT NULL DEFAULT '[]',        -- JSON: marks of the notes and messages that were looked at
+    looked_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS memory_told (    -- which memories the conversation of a book has, as a hash
+    book TEXT PRIMARY KEY,
+    told TEXT NOT NULL
+);
+";
+
+/// One sentence that cho remembers.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Memory {
+    pub id: i64,
+    pub text: String,
+    pub own: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Change {
+    Add { about_book: bool, text: String },
+    Replace(i64, String),
+    Remove(i64),
+}
+
 /// A translated word or short phrase, in the sentence where the reader met it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Word {
@@ -172,6 +230,10 @@ impl Store {
             1 => {}
             _ => anyhow::bail!("The assistant's data was made by a newer version of cho"),
         }
+        db.execute_batch(THOUGHTS)?;
+        // Forgotten memories must not stay readable in the file.
+        db.pragma_update(None, "secure_delete", true)?;
+        db.execute_batch(MEMORY)?;
         Ok(Store(Mutex::new(db)))
     }
 
@@ -363,6 +425,42 @@ impl Store {
         Ok(())
     }
 
+    /// Gives a chapter that was prepared by an older cho its questions about the reader's thoughts.
+    pub fn add_questions(&self, book: &str, hash: &str, questions: &Value) -> Result<()> {
+        lock(&self.0).execute(
+            "UPDATE chapters SET material = json_set(material, '$.thoughts', json(?3)) WHERE book = ?1 AND hash = ?2",
+            params![book, hash, questions.to_string()],
+        )?;
+        Ok(())
+    }
+
+    // ---- Thoughts ----------------------------------------------------------------------
+
+    /// A new answer to the same question replaces the old one and the reply to it.
+    pub fn save_thought(&self, book: &str, hash: &str, question: &str, answer: &str) -> Result<()> {
+        lock(&self.0).execute(
+            "INSERT OR REPLACE INTO thoughts (book, hash, question, answer, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![book, hash, question, answer, now()],
+        )?;
+        Ok(())
+    }
+
+    pub fn save_reply(&self, book: &str, hash: &str, question: &str, reply: &str) -> Result<()> {
+        lock(&self.0).execute(
+            "UPDATE thoughts SET reply = ?4 WHERE book = ?1 AND hash = ?2 AND question = ?3",
+            [book, hash, question, reply],
+        )?;
+        Ok(())
+    }
+
+    /// What the reader answered in a chapter, the oldest first.
+    pub fn chapter_thoughts(&self, book: &str, hash: &str) -> Result<Vec<Thought>> {
+        let db = lock(&self.0);
+        let mut q = db.prepare("SELECT question, answer, reply FROM thoughts WHERE book = ?1 AND hash = ?2 ORDER BY created_at, rowid")?;
+        let rows = q.query_map([book, hash], |r| Ok(Thought { question: r.get(0)?, answer: r.get(1)?, reply: r.get(2)? }))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Follows the text of a book after it was put together anew: passages in chats, and what was
     /// prepared for chapters, which the reader may have changed. `chapters` are the new ones.
     pub fn move_places(&self, book: &str, moves: &Moves, chapters: &[(Pos, Pos, String)]) -> Result<()> {
@@ -417,10 +515,127 @@ impl Store {
             )?;
             if *new != hash {
                 tx.execute("UPDATE quiz_answers SET hash = ?3 WHERE book = ?1 AND hash = ?2", [book, &hash, new])?;
+                tx.execute("UPDATE OR REPLACE thoughts SET hash = ?3 WHERE book = ?1 AND hash = ?2", [book, &hash, new])?;
                 tx.execute("UPDATE OR REPLACE moments_shown SET hash = ?3 WHERE book = ?1 AND hash = ?2", [book, &hash, new])?;
             }
         }
         Ok(tx.commit()?)
+    }
+
+    // ---- Memories ----------------------------------------------------------------------
+
+    /// About one book, or about the reader.
+    pub fn memories(&self, book: Option<&str>) -> Result<Vec<Memory>> {
+        let db = lock(&self.0);
+        let mut q = db.prepare("SELECT id, text, own FROM memories WHERE book IS ?1 ORDER BY id")?;
+        let rows = q.query_map([book], |r| Ok(Memory { id: r.get(0)?, text: r.get(1)?, own: r.get(2)? }))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The books that were looked at, the last one first.
+    pub fn memory_books(&self) -> Result<Vec<String>> {
+        let db = lock(&self.0);
+        let mut q = db.prepare("SELECT book FROM memory_books ORDER BY looked_at DESC, book")?;
+        let rows = q.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn memory_chapter(&self, book: &str) -> Result<Option<String>> {
+        let row = lock(&self.0).query_row("SELECT chapter FROM memory_books WHERE book = ?1", [book], |r| r.get(0)).optional()?;
+        Ok(row.flatten())
+    }
+
+    pub fn memory_seen(&self, book: &str) -> Result<HashSet<String>> {
+        let row: Option<String> = lock(&self.0).query_row("SELECT seen FROM memory_books WHERE book = ?1", [book], |r| r.get(0)).optional()?;
+        Ok(row.map_or(Ok(HashSet::new()), |json| serde_json::from_str(&json))?)
+    }
+
+    /// Makes the changes and notes what was looked at for them. `marks` are added to the earlier ones.
+    pub fn change_memories(&self, book: &str, chapter: Option<&str>, marks: &[String], changes: &[Change]) -> Result<()> {
+        let mut seen = self.memory_seen(book)?;
+        let more = marks.iter().fold(false, |more, m| seen.insert(m.clone()) || more);
+        let mut db = lock(&self.0);
+        let tx = db.transaction()?;
+        // Only a book with something new moves to the front.
+        tx.execute(
+            "INSERT INTO memory_books (book, chapter, seen, looked_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT DO UPDATE SET chapter = COALESCE(?2, chapter), seen = ?3, looked_at = CASE WHEN ?5 THEN ?4 ELSE looked_at END",
+            params![book, chapter, serde_json::to_string(&seen)?, now(), more],
+        )?;
+        for change in changes {
+            match change {
+                Change::Add { about_book, text } => {
+                    tx.execute("INSERT INTO memories (book, text, created_at) VALUES (?1, ?2, ?3)", params![about_book.then_some(book), text, now()])?
+                }
+                Change::Replace(id, text) => tx.execute("UPDATE memories SET text = ?2 WHERE id = ?1", params![id, text])?,
+                Change::Remove(id) => tx.execute("DELETE FROM memories WHERE id = ?1", [id])?,
+            };
+        }
+        Ok(tx.commit()?)
+    }
+
+    pub fn edit_memory(&self, id: i64, text: &str) -> Result<()> {
+        match text {
+            "" => lock(&self.0).execute("DELETE FROM memories WHERE id = ?1", [id])?,
+            _ => lock(&self.0).execute("UPDATE memories SET text = ?2, own = 1 WHERE id = ?1", params![id, text])?,
+        };
+        Ok(())
+    }
+
+    pub fn clear_memories(&self) -> Result<()> {
+        lock(&self.0).execute("DELETE FROM memories", [])?;
+        Ok(())
+    }
+
+    pub fn told(&self, book: &str) -> Result<String> {
+        Ok(lock(&self.0).query_row("SELECT told FROM memory_told WHERE book = ?1", [book], |r| r.get(0)).optional()?.unwrap_or_default())
+    }
+
+    pub fn set_told(&self, book: &str, told: &str) -> Result<()> {
+        let db = lock(&self.0);
+        match told {
+            "" => db.execute("DELETE FROM memory_told WHERE book = ?1", [book])?,
+            _ => db.execute("INSERT OR REPLACE INTO memory_told VALUES (?1, ?2)", [book, told])?,
+        };
+        Ok(())
+    }
+
+    /// The books whose conversation was told memories.
+    pub fn told_memories(&self) -> Result<Vec<String>> {
+        let db = lock(&self.0);
+        let mut q = db.prepare("SELECT book FROM memory_told")?;
+        let rows = q.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Main points that the reader wrote, changed or added as their view.
+    pub fn changed_points(&self, book: &str) -> Result<Vec<String>> {
+        let db = lock(&self.0);
+        let mut q = db.prepare(
+            "SELECT p.value ->> 'text' FROM chapters, json_each(chapters.points) p
+             WHERE book = ?1 AND p.value ->> 'basis' IN ('reader_view', 'edited') ORDER BY created_at, p.key",
+        )?;
+        let rows = q.query_map([book], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Question, answer and verdict of every try.
+    pub fn quiz_answers(&self, book: &str) -> Result<Vec<(String, String, String)>> {
+        let db = lock(&self.0);
+        let mut q = db.prepare("SELECT question, answer, verdict FROM quiz_answers WHERE book = ?1 ORDER BY id")?;
+        let rows = q.query_map([book], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// What the reader answered when cho asked for their thoughts, if this library has such answers.
+    pub fn thoughts(&self, book: &str) -> Result<Vec<(String, String)>> {
+        let db = lock(&self.0);
+        if !db.query_row("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'thoughts')", [], |r| r.get(0))? {
+            return Ok(vec![]);
+        }
+        let mut q = db.prepare("SELECT question, answer FROM thoughts WHERE book = ?1 ORDER BY created_at")?;
+        let rows = q.query_map([book], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     // ---- Charm -------------------------------------------------------------------------
@@ -509,6 +724,9 @@ mod tests {
         let point = Point { id: "p1".into(), text: "Mine".into(), basis: "text".into(), at: Some((3, 5, 9)), original: None };
         store.save_prepared("b", "old", 1, "m", &json!({ "quiz": [{ "at": [4, 1, 2] }] }), &[point]).unwrap();
         store.save_quiz_answer("b", "old", "q", "a", "partly").unwrap();
+        store.save_thought("b", "old", "And you?", "First").unwrap();
+        store.save_reply("b", "old", "And you?", "Oh").unwrap();
+        store.save_thought("b", "old", "And you?", "Second").unwrap();
         store.save_answer("b", "translate", "Russian", &Quote { section: 3, start: 5, end: 9, text: "word".into() }, "a").unwrap();
         store.moment_shown("b", "old", 0, true).unwrap();
 
@@ -521,6 +739,8 @@ mod tests {
         assert_eq!(ready.points[0].at, Some((1, 305, 309)));
         assert_eq!(ready.material["quiz"][0]["at"], json!([1, 401, 402]));
         assert_eq!(store.moments_shown("b", "two").unwrap(), [0]);
+        let thought = Thought { question: "And you?".into(), answer: "Second".into(), reply: None };
+        assert_eq!(store.chapter_thoughts("b", "two").unwrap(), [thought], "a new answer drops the reply to the old one");
         assert_eq!(store.messages("b").unwrap()[0].quote.as_ref().unwrap().start, 305);
         assert!(store.chat("b").unwrap().session.is_none());
         assert_eq!(store.old_translations().unwrap()[0].2.start, 305, "also before there is a vocabulary");

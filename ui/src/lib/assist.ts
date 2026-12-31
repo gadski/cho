@@ -18,13 +18,16 @@ export interface Message {
 export type Provider = 'claude_code' | 'api';
 /** A translated word or short phrase. Its sentence is `before`, the word, `after`, or unknown. */
 export interface Word extends Omit<Quote, 'text'> {
-  id: string; book: string; bookTitle: string; bookLanguage: string | null; chapter: string | null;
+  id: string; book: string; bookTitle: string; chapter: string | null;
   word: string; translation: string; note: string; before: string; after: string;
 }
 /** What the dictionaries of the Mac say about a word. Without a source, none has it. */
 export interface Meaning { word: string; source: string | null; entries: Entry[] }
 export interface Entry { headword: string; pronunciation: string | null; groups: { part: string; senses: string[] }[] }
-export interface Settings { provider: Provider; model: string; translateTo: string; explainIn: string; charm: boolean; prepare: boolean }
+export interface Settings { provider: Provider; model: string; translateTo: string; explainIn: string; charm: boolean; prepare: boolean; /** Off until the reader switches it on. */ memory: boolean }
+/** One sentence that cho remembers. `own` ones were written by the reader, and cho leaves them alone. */
+export interface Memory { id: number; text: string; own: boolean }
+export interface Memories { on: boolean; reader: Memory[]; books: { book: string; title: string; memories: Memory[] }[] }
 interface Window5h { utilization: number; resetsAt: number }
 export interface Status {
   error: Problem | null; settings: Settings;
@@ -32,18 +35,22 @@ export interface Status {
   /** The last characters of the API key. The key itself never comes back. */
   keyEnd?: string | null;
 }
-/** A comment of the charm, and the sentence it is about. */
-export interface Moment extends Quote { index: number; comment: string }
+/** A comment of the charm, and the sentence it is about. With `ask` it is a question about what the reader thinks. */
+export interface Moment extends Quote { index: number; comment: string; ask: boolean }
 export type Preparation = 'none' | 'preparing' | 'ready';
 export interface Follow { part: number | null; status: Preparation; moments: Moment[] }
 export interface Part { title: string; titles: string[]; kind: 'body' | 'front' | 'back' | 'notes'; start: Pos; end: Pos; words: number }
 export interface Point { id: string; text: string; basis: 'text' | 'reader_view' | 'edited'; at: Range | null; original: string | null }
 export interface Edit { op: 'replace' | 'add' | 'remove'; id: string; claim: string; basis: 'text' | 'reader_view' }
 export interface Question { question: string; quote: string; at: Range; options: { text: string; correct: boolean; why: string }[] }
+/** A question about what the reader thinks, with their answer and what cho said to it. */
+export interface Thought { question: string; at: Range | null; answer: string | null; reply: string | null }
 export type Verdict = 'got_it' | 'partly' | 'not_yet';
 export interface Chapter {
   part: number; title: string; status: Preparation; error?: Problem | null;
   points?: Point[]; canUndo?: boolean; quiz?: Question[]; open?: { question: string; at: Range | null };
+  /** Null if an older cho prepared the chapter. */
+  thoughts?: Thought[] | null;
 }
 
 export type Problem =
@@ -110,8 +117,13 @@ export const assist = {
   restoreWord: (id: string) => call<null>('words.restore', { id }),
   exportWords: (book: string | null, format: 'csv' | 'anki') => call<string>('words.export', { book, format }),
 
+  memories: () => call<Memories>('memory.list'),
+  /** An empty text deletes the memory. */
+  editMemory: (id: number, text: string) => call<Memories>('memory.edit', { id, text }),
+  clearMemories: () => call<Memories>('memory.clear'),
+
   chat: (book: string, page: Page) => call<{ messages: Message[]; knows: string; gaps: boolean }>('chat.list', { book, page }),
-  ask: (p: { book: string; page: Page; text: string; quote?: Omit<Quote, 'text'>; about?: string; comment?: boolean; ahead: boolean; job: string }, on: On) =>
+  ask: (p: { book: string; page: Page; text: string; quote?: Omit<Quote, 'text'>; about?: string; comment?: boolean; thought?: number; ahead: boolean; job: string }, on: On) =>
     call<Message[]>('chat.ask', p, on),
   tell: (p: { book: string; page: Page; message: number; job: string }, on: On) => call<Message>('chat.tell', p, on),
   clearChat: (book: string) => call<null>('chat.clear', { book }),
@@ -121,6 +133,8 @@ export const assist = {
   ready: (book: string) => call<number[]>('chapter.ready', { book }),
   chapter: (at: At) => call<Chapter>('chapter.get', at),
   prepare: (at: At) => call<Chapter>('chapter.prepare', at),
+  /** Finds questions about the reader's thoughts for a chapter that has none yet. */
+  askThoughts: (at: At) => call<Chapter>('thoughts.prepare', at),
   editPoint: (at: At, id: string, text: string) => call<Chapter>('points.edit', { ...at, id, text }),
   debate: (at: At, id: string, text: string, said: { who: string; text: string }[]) =>
     call<{ reply: string; edits: Edit[] }>('points.debate', { ...at, id, text, said }),
@@ -162,3 +176,5 @@ export const needsSetup = (e: unknown) => kind(e) === 'not_installed';
 export const needsCredit = (e: unknown) => kind(e) === 'billing';
 /** Whether another way to connect would help. */
 export const needsConnection = (e: unknown) => ['not_installed', 'signed_out', 'no_key', 'bad_key'].includes(kind(e) ?? '');
+/** What the memory does, beside its switch. */
+export const MEMORY_ABOUT = 'After each chapter, cho notes what your highlights, comments, questions and quiz answers say about you and the book, including the ones you made before. It can then connect the next book with them. The memories are kept on this Mac and go to Claude with your questions.';

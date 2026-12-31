@@ -9,7 +9,7 @@ use crate::provider::{lock, AiError, Done, Keep, Provider, Result, Spec, Talk};
 use crate::reading::{self, Page, Range};
 use crate::store::{Chat, Message, Quote};
 use crate::{Assistant, Out};
-use cho_core::store::{chapter_at, Kind};
+use cho_core::store::{chapter_at, hash, Kind};
 use cho_core::text::tidy;
 use cho_core::Pos;
 use serde::Deserialize;
@@ -34,6 +34,8 @@ pub struct Ask {
     /// The text is the reader's own comment on the passage, and they want to know what cho thinks of it.
     #[serde(default)]
     comment: bool,
+    /// The chapter whose question the reader answers. `about` is the question.
+    thought: Option<usize>,
     /// The reader lifted the spoiler limit.
     #[serde(default)]
     ahead: bool,
@@ -120,17 +122,32 @@ impl Assistant {
             }
             None => None,
         };
+        let thought = match (ask.thought, &ask.about) {
+            (Some(index), Some(question)) => Some((self.part(book, index)?.text_hash, question)),
+            _ => None,
+        };
+        // Kept before cho replies, so that it is not lost when there is no connection.
+        if let Some((hash, question)) = &thought {
+            self.store.save_thought(book, hash, question, ask.text.trim())?;
+        }
         let slot = self.slot(&format!("chat:{book}"));
         let mut talk = lock(&slot);
         let mut chat = self.current_chat(book)?;
         let seen = reading::seen(&self.core, book, ask.page)?;
+        let memory = self.memory_text(book)?;
+        let told = if memory.is_empty() { String::new() } else { hash(memory.as_bytes()) };
+
+        if told.is_empty() && !self.store.told(book)?.is_empty() {
+            // The memories were switched off or deleted while an answer was under way.
+            self.drop_session(&mut chat);
+        }
 
         let mut again = false;
         let done = loop {
             if talk.as_mut().is_some_and(|t| !t.alive()) || chat.session.is_none() {
                 *talk = None;
             }
-            let message = self.message(ask, quote.as_ref(), &chat, &seen)?;
+            let message = self.message(ask, quote.as_ref(), &chat, &seen, if chat.session.is_none() || self.store.told(book)? != told { &memory } else { "" })?;
             let open = match talk.as_mut() {
                 Some(open) => open,
                 None => talk.insert(self.open_chat(chat.session.as_deref(), false)?),
@@ -152,13 +169,21 @@ impl Assistant {
         };
 
         self.remember(book, &mut chat, &seen, &done)?;
+        self.store.set_told(book, if chat.session.is_some() { &told } else { "" })?;
         if chat.session.is_none() {
             *talk = None;
         }
         drop(talk);
 
         let (text, mark) = split_mark(&done.text);
-        let mut new = vec![self.store.add_message(book, chat.chat, from_reader(&ask.text, quote))?];
+        let mut new = vec![];
+        if let Some((hash, question)) = &thought {
+            new.push(self.store.add_message(book, chat.chat, from_cho(question))?);
+            if !text.is_empty() {
+                self.store.save_reply(book, hash, question, text)?;
+            }
+        }
+        new.push(self.store.add_message(book, chat.chat, from_reader(&ask.text, quote))?);
         let marked = mark.is_some();
         let (words, follow) = match mark {
             Some(Mark::Spoil(words)) => (words, true),
@@ -247,7 +272,7 @@ impl Assistant {
     }
 
     /// Writes the question with whatever the conversation does not know yet.
-    fn message(&self, ask: &Ask, quote: Option<&Quote>, chat: &Chat, seen: &[Range]) -> Result<String> {
+    fn message(&self, ask: &Ask, quote: Option<&Quote>, chat: &Chat, seen: &[Range], memory: &str) -> Result<String> {
         let book = ask.book.as_str();
         let fresh = chat.session.is_none();
         let chapters = self.core.chapters(book)?;
@@ -278,6 +303,9 @@ impl Assistant {
             })
             .collect();
         tag("highlights", &highlights.join("\n"));
+        if !memory.is_empty() {
+            tag("memory", &format!("{}\n{memory}", prompts::MEMORY));
+        }
         if let Some(c) = chapter_at(&chapters, ask.page.last()) {
             let share = self.core.text(book, c.start, ask.page.last())?.len() * 100 / self.core.text(book, c.start, c.end)?.len().max(1);
             tag("position", &format!("{}, {share}%", esc(&tidy(&c.title))));
@@ -287,7 +315,11 @@ impl Assistant {
         if let Some(q) = quote {
             tag("selection", &esc(&q.text));
         }
-        tag("earlier_answer", &esc(ask.about.as_deref().unwrap_or("")));
+        let about = if ask.thought.is_some() { "your_question" } else { "earlier_answer" };
+        tag(about, &esc(ask.about.as_deref().unwrap_or("")));
+        if ask.thought.is_some() {
+            tag("task", prompts::THOUGHT);
+        }
         if ask.comment {
             tag("task", prompts::OPINION);
         }

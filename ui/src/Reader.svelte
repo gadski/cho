@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { onDestroy, onMount, setContext, untrack } from 'svelte';
+  import { onMount, setContext, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { api, BARE, onPage, hush, openUrl, speak, type Book, type Highlight, type Hit, type OpenBook, type Pos, type Side } from './lib/api';
+  import { api, BARE, onPage, openUrl, type Book, type Highlight, type Hit, type OpenBook, type Pos, type Side } from './lib/api';
   import type { Span } from './lib/anchors';
   import { assist, type Follow, type Moment, type Page, type Part, type Quote, type Range, type Settings } from './lib/assist';
   import { Conversation } from './lib/conversation.svelte';
@@ -22,7 +22,7 @@
   import Note from './Note.svelte';
   import Pencil from './Pencil.svelte';
 
-  let { id, at, style, chosen, setStyle, library, allHighlights, vocabulary }: {
+  let { id, at, style, chosen, setStyle, library, allHighlights, vocabulary, memories }: {
     id: string;
     at?: { pos: Pos; mark?: Span };
     /** What is on screen; `chosen` still says "system" when the theme follows macOS. */
@@ -32,6 +32,7 @@
     library: () => void;
     allHighlights: (reading: Book) => void;
     vocabulary: (reading: Book) => void;
+    memories: (reading: Book) => void;
   } = $props();
 
   let host: HTMLElement;
@@ -69,6 +70,7 @@
   /** The chat panel shows the settings. */
   let options = $state(false);
   setContext('vocabulary', () => vocabulary(open!.book));
+  setContext('memories', () => memories(open!.book));
   setContext('connect', () => {
     card = null;
     chat = options = true;
@@ -88,7 +90,7 @@
   let check = $state<CheckState>('none');
   let checking = $state('');
   const marked = $derived(highlights.find((h) => h.id === active?.id));
-  /** The same, if it has a passage to explain or to read aloud. */
+  /** The same, if it has a passage to explain. */
   const passage = $derived(marked && !onPage(marked) ? marked : undefined);
   const chapter = $derived.by(() => {
     if (!open || !place) return null;
@@ -277,10 +279,6 @@
           KeyE: () => about('explain'),
           KeyT: () => about('translate'),
           KeyA: () => about('ask'),
-          KeyR: () => {
-            const text = (active && passage) || selected || (view?.selectAtPointer() && selected);
-            if (text) say(text.text);
-          },
           KeyD: () => toggleChat(),
           KeyN: () => writeHere(),
           KeyM: () => {
@@ -307,8 +305,8 @@
   const page = (): Page => ({ section: place!.section, start: place!.start, end: place!.end });
 
   let cards = 0;
-  function openCard(kind: Card['kind'], at: Quote, box: Box, comment?: string) {
-    card = { key: `card-${++cards}`, kind, at, box, comment };
+  function openCard(kind: Card['kind'], at: Quote, box: Box, comment?: string, part?: number) {
+    card = { key: `card-${++cards}`, kind, at, box, comment, part };
     cardTall = 0;
     cardThinking = false;
     active = null;
@@ -376,7 +374,7 @@
     if (!moment) return toggleChat();
     const { part, moment: m, box } = moment;
     void assist.momentShown({ book: id, part }, m.index, true);
-    openCard('comment', { section: m.section, start: m.start, end: m.end, text: m.text }, box, m.comment);
+    openCard(m.ask ? 'question' : 'comment', { section: m.section, start: m.start, end: m.end, text: m.text }, box, m.comment, part);
   }
 
   /** True when the page is the last of a chapter whose summary is ready or under way. */
@@ -478,9 +476,6 @@
     toast.show('Copied');
   }
 
-  const say = (text: string) => void speak(text, open?.book.language ?? null).catch(failed);
-  onDestroy(hush);
-
   const STRIP = 'left:calc((100vw - var(--side)) / 2);bottom:10px;transform:translateX(-50%)';
   /** Menus and answers stay this far down, so that the panda fits above them. */
   const CARD_TOP = 110;
@@ -492,7 +487,7 @@
     return `left:${place.margin + MARGIN_GAP}px;top:${topOf(box, tall)}px`;
   }
   /** The height of the menu for selected text: 40px for each row, and the hint under them. */
-  const menuTall = $derived(hint.shown ? 350 : 292);
+  const menuTall = $derived(hint.shown ? 310 : 252);
   /** A note in the left margin opens there, if its window fits. */
   const atLeft = $derived(!!marked && onPage(marked) === 'left' && !!place && place.before >= MARGIN_GAP + 316);
   /** What a menu or an answer covers of a margin. The notes there make room for it. */
@@ -744,7 +739,7 @@
 
 {#if card}
   {#key card.key}
-    <Answer {card} {talk} {page} {strip} style={beside(card.box, cardTall)} bind:tall={cardTall} bind:thinking={cardThinking} {copy} {say}
+    <Answer {card} {talk} {page} {strip} style={beside(card.box, cardTall)} bind:tall={cardTall} bind:thinking={cardThinking} {copy}
       close={() => { card = null; view?.clearSelection(); }} chat={() => { card = null; chat = true; }} />
   {/key}
 {:else if selected}
@@ -755,7 +750,6 @@
     <button class="btn" onclick={() => about('explain')}><span>Explain</span><kbd>E</kbd></button>
     <button class="btn" onclick={() => about('translate')}><span>Translate</span><kbd>T</kbd></button>
     <button class="btn" onclick={() => about('ask')}><span>Ask cho</span><kbd>A</kbd></button>
-    <button class="btn" onclick={() => say(s.text)}><span>Read aloud</span><kbd>R</kbd></button>
     <button class="btn" onclick={() => copy(s.text)}><span>Copy</span><kbd>⌘C</kbd></button>
     {#if hint.shown}<p class="hint mute">Double-click a word to translate only that word.</p>{/if}
   </div>
@@ -782,7 +776,7 @@
   {#if side || !chat}<Roam width={width - side} calm={chat || !!(panel || selected || active || end?.open)} page={`${place.section} ${place.start}`} onclick={toggleChat} bind:x={roamed} />{/if}
 {:else if settings?.charm && place && !status && !homeless && !(chat && strip) && !(card && strip)}
   <button class={['charm', panda.mood]} style={panda.style}
-    aria-label={moment ? 'cho has a comment on this page' : 'Discuss the book'} onclick={touchCharm}>
+    aria-label={moment ? `cho has a ${moment.moment.ask ? 'question' : 'comment'} on this page` : 'Discuss the book'} onclick={touchCharm}>
     {#key perch}<span><Panda mood={panda.mood} size={panda.size} twitch={panda.mood === 'comment'} /></span>{/key}
   </button>
 {/if}
@@ -797,7 +791,7 @@
 {#if end}
   {#key end.part}
     <div hidden={!end.open}>
-      <ChapterEnd book={id} part={end.part} marked={markedIn(parts[end.part])}
+      <ChapterEnd book={id} part={end.part} {talk} {page} chat={() => { end!.open = false; chat = true; options = false; }} marked={markedIn(parts[end.part])}
         next={nextPart ? { title: nextPart.title, go: () => { const to = nextPart!; end = null; jump(to.start); } } : null}
         back={() => (end!.open = false)}
         show={([section, start, stop]: Range) => jump({ section, offset: start }, { start, end: stop })} />

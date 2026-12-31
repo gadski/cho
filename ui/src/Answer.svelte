@@ -5,13 +5,15 @@
   /** A card about one passage, standing in the margin beside it. */
   export interface Card {
     key: string;
-    kind: 'translate' | 'explain' | 'ask' | 'comment' | 'opinion';
+    kind: 'translate' | 'explain' | 'ask' | 'comment' | 'question' | 'opinion';
     at: Quote;
     box: Box;
-    /** What cho noticed, or for `opinion` what the reader wrote. */
+    /** The chapter, for a question of cho. */
+    part?: number;
+    /** What cho noticed or asks, or for `opinion` what the reader wrote. */
     comment?: string;
   }
-  const TITLES = { translate: 'Translation', explain: 'Explanation', ask: 'Ask cho', comment: 'cho noticed something', opinion: 'What cho thinks' };
+  const TITLES = { translate: 'Translation', explain: 'Explanation', ask: 'Ask cho', comment: 'cho noticed something', question: 'cho would like to know', opinion: 'What cho thinks' };
 </script>
 
 <script lang="ts">
@@ -26,20 +28,20 @@
   import Problem from './Problem.svelte';
   import Prose from './Prose.svelte';
 
-  let { card, talk, page, strip, style, tall = $bindable(0), thinking = $bindable(false), close, chat, copy, say }: {
+  let { card, talk, page, strip, style, tall = $bindable(0), thinking = $bindable(false), close, chat, copy }: {
     card: Card; talk: Conversation; page: () => Page;
     /** Under the page instead of in the margin. */
     strip: boolean;
     style: string; tall?: number; thinking?: boolean;
-    close: () => void; chat: () => void; copy: (text: string) => void; say: (text: string) => void;
+    close: () => void; chat: () => void; copy: (text: string) => void;
   } = $props();
 
   const vocabulary = getContext<() => void>('vocabulary');
 
   // A card never changes its passage: the reader makes a new one.
   // svelte-ignore state_referenced_locally
-  const { key, kind, at, comment } = card;
-  let answer = $state(kind === 'comment' ? (comment ?? '') : '');
+  const { key, kind, at, comment, part } = card;
+  let answer = $state(kind === 'comment' || kind === 'question' ? (comment ?? '') : '');
   let writing = $state(false);
   let meaning = $state.raw<Defined | null>(null);
   let kept = $state(false);
@@ -72,14 +74,14 @@
     writing = false;
   }
 
-  async function run(start: () => Promise<Message[]>) {
+  async function run(start: () => Promise<Message[]>, skip = 0) {
     askError = null;
     try {
-      mine = [...mine, ...(await start()).map((m) => m.id)];
+      mine = [...mine, ...(await start()).slice(skip).map((m) => m.id)];
       return true;
     } catch (e) {
       askError = e;
-      retry = () => void run(start);
+      retry = () => void run(start, skip);
       return false;
     }
   }
@@ -88,7 +90,9 @@
     const text = question.trim();
     question = '';
     const about = mine.length ? undefined : answer || undefined;
-    if (!(await run(() => talk.ask(key, page(), { text, quote: at, about })))) {
+    // The first of the new messages is then the question itself, which the card shows already.
+    const thought = kind === 'question' && about ? part : undefined;
+    if (!(await run(() => talk.ask(key, page(), { text, quote: at, about, thought }), thought === undefined ? 0 : 1))) {
       question = text;
       retry = () => void send();
     }
@@ -114,7 +118,7 @@
   <div class="body">
     {#if (strip && !meaning) || kind === 'ask'}<p class="quote mute">{at.text}</p>{/if}
     <div class={['about', meaning && 'word']}>
-      {#if meaning}<Meaning {meaning} few={strip ? 2 : 4} {say} />{/if}
+      {#if meaning}<Meaning {meaning} few={strip ? 2 : 4} />{/if}
       <div>
         {#if meaning}<h3>In this sentence</h3>{/if}
         {#if error}<Problem {error} retry={load} />
@@ -125,7 +129,7 @@
     <Messages {talk} messages={thread} owner={key} quotes={false} tell={(m) => void run(() => talk.tell(key, page(), m))} />
     {#if askError}<Problem error={askError} retry={retry ?? undefined} />{/if}
   </div>
-  <Ask bind:value={question} placeholder={mine.length || answer ? 'Ask a follow-up' : 'Ask about this passage'} focus={kind === 'ask'}
+  <Ask bind:value={question} placeholder={kind === 'question' && !mine.length ? 'What do you think?' : mine.length || answer ? 'Ask a follow-up' : 'Ask about this passage'} focus={kind === 'ask'}
     busy={!!talk.pending || writing} {send} leave={close}
     stop={() => (writing ? void assist.stop(job) : talk.stop())} />
   {#if kept}<button class="btn more" onclick={vocabulary}>Saved to your vocabulary</button>{/if}

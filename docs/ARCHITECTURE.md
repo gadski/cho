@@ -7,7 +7,7 @@ interface in the system web view. The two speak through one function.
 | --- | --- |
 | `crates/core` | Import, text extraction, search, position, what was read, highlights. SQLite. No interface code. |
 | `crates/ai` | The assistant: explains, translates, talks about the book, prepares chapters. Runs Claude Code. |
-| `src-tauri` | The Mac app: windows, dialogs, updates, reading aloud (`speech.rs`), files opened from Finder, the `book://` scheme. |
+| `src-tauri` | The Mac app: windows, dialogs, updates, files opened from Finder, the `book://` scheme. |
 | `crates/dev-bridge` | Serves the core over `127.0.0.1` so the interface also runs in a plain browser. Development only. |
 | `ui` | Svelte and TypeScript. `ui/src/lib/design.ts` holds every colour, size, margin and font. |
 
@@ -119,7 +119,8 @@ as `POST /api/assist/<method>`. The interface side starts in `ui/src/lib/assist.
 | `prompts.rs` | Every prompt and answer schema. Raise `PREP_VERSION` when prepared chapters should be made again. |
 | `reading.rs` | What the reader has seen, and search in the rest. |
 | `chat.rs` | The conversation about a book, and answers from further ahead. |
-| `chapters.rs` | Main points, quiz and the charm's comments, prepared once 10% of a chapter is read. |
+| `chapters.rs` | Main points, quiz, the charm's comments and the questions about the reader's thoughts, prepared once 10% of a chapter is read. |
+| `memory.rs` | What cho remembers about the reader and from each book, if the reader wants it. |
 | `words.rs` | The vocabulary: which translations are words, their sentences, and the files for Anki and spreadsheets. |
 | `dictionary.rs` | What the dictionaries of the Mac say about a word, and the language of a word. |
 | `repair.rs` | Checks of doubtful PDF pages. |
@@ -139,8 +140,17 @@ Rules that are easy to break:
 - `words` is made on first use, together with the words among older answers. `user_version` stays 1, so an older cho still opens the file.
 - `sentences` in `text.rs` finds the same sentence as `sentences` in `anchors.ts`. Change them together.
 - The Anki file names each note by the id of its word. Never change how that id is made, or a second import doubles every card.
+- **Memory is off by default** (`Settings::memory`). While it is off, nothing is looked at and nothing is told.
+  With it on, `follow` looks at a book when the reader is in another chapter, and `open` looks at the other books once more.
+  Only lines that were not seen before are sent (`memory_books.seen` holds their marks), so a deleted memory does not come back from old notes.
+  Answers from further ahead are never looked at.
+- A change by the reader must go through `reader_changes_memory`. It stops what is under way from being kept, and ends the conversations
+  that were told the old memories. Comments already prepared for a chapter stay as they are.
 - A book without contents gets questions but no main points or quiz, because its parts are cut at arbitrary places.
 - A PDF scrolls, so its chapter end does not take over the page. The footer offers it once the next chapter begins.
+- cho asks what the reader thinks: in the margin, where a comment has `ask`, and at the chapter end (`ui/src/Thought.svelte`). These questions have no right answer, so
+  never grade them. An answer goes to `chat.ask` with `thought`, is saved in the table `thoughts` before cho replies, and is in the chat after its question.
+  Chapters prepared before `PREP_VERSION` 2 have no such questions. `thoughts.prepare` adds them when the reader asks.
 - The charm speaks at most twice a chapter, once if its comments go unopened (`chapters.rs`, `ui/src/lib/charm.ts`).
 - The panda lives on a strip between the buttons and the text, which `LANE` in `design.ts` keeps free. `ui/src/lib/roam.ts` says what it does, `Roam.svelte` plays it and `Cho.svelte` draws it.
   It sits still while anything is open, while the window is hidden, after four minutes on one page, and always with Reduce Motion.

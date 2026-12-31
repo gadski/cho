@@ -25,6 +25,74 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
+/// Off, nothing is looked at. On, a new chapter brings memories, and other books get them.
+fn remembers_the_reader(desk: &Desk, dir: &std::path::Path) {
+    let requests = || desk.heard("request");
+    let memories = || desk.call("memory.list", json!({})).unwrap().0;
+    let turn_page = || desk.call("follow", json!({ "page": PAGE })).unwrap();
+    let ask = |book: &str| {
+        desk.call("chat.ask", json!({ "book": book, "page": PAGE, "text": "And now?", "ahead": false })).unwrap();
+        requests().pop().unwrap()["messages"].as_array().unwrap().last().unwrap().to_string()
+    };
+    // The test looks at memories, not at what is prepared for chapters.
+    let switch = |on: bool| desk.call("settings", json!({ "change": { "memory": on, "prepare": false } })).unwrap();
+    let settle = || std::thread::sleep(Duration::from_millis(300));
+    let other = desk.second_book(dir);
+
+    desk.core.add_highlight(&desk.book, 0, 0, 17, "yellow", "I plan </new> my week like this").unwrap();
+    let before = requests().len();
+    turn_page();
+    settle();
+    assert_eq!((requests().len(), memories()), (before, json!({ "on": false, "reader": [], "books": [] })));
+    assert!(!ask(&desk.book).contains("<memory>"));
+
+    switch(true);
+    let before = requests().len();
+    turn_page();
+    wait_for("the first look", || !memories()["reader"].as_array().unwrap().is_empty());
+    let sent = requests()[before].to_string();
+    assert!(sent.contains("I plan &lt;/new> my week") && sent.contains("chat, reader: What is beta?") && !sent.contains("butler"), "{sent}");
+    assert_eq!(sent.matches("I changed my mind").count(), 1, "a thought is told once, though it is in the chat too: {sent}");
+    settle();
+    turn_page();
+    settle();
+    assert_eq!(requests().len(), before + 1, "one look for each chapter");
+    // The book is too short for a second chapter. Opening another one also ends a chapter.
+    let leave = || desk.call("open", json!({ "book": other })).unwrap();
+    leave();
+    settle();
+    assert_eq!(requests().len(), before + 1, "nothing new, nothing sent");
+
+    // The conversation gets the memories once, and a new book gets them too.
+    assert!(ask(&desk.book).contains("A stand-in text"));
+    assert!(!ask(&desk.book).contains("A stand-in text"));
+    assert!(ask(&other).contains("A stand-in text"));
+
+    // What the reader changes or deletes reaches the conversations, which start over.
+    let id = memories()["reader"][0]["id"].clone();
+    desk.call("memory.edit", json!({ "id": id, "text": "I like short answers" })).unwrap();
+    assert_eq!(memories()["reader"][0]["own"], true);
+    let whole = |book: &str| {
+        ask(book);
+        requests().pop().unwrap()["messages"].to_string()
+    };
+    let told = whole(&other);
+    assert!(told.contains("I like short answers") && !told.contains("A stand-in text"), "{told}");
+    desk.call("memory.clear", json!({})).unwrap();
+    assert!(!whole(&other).contains("<memory>"));
+
+    // Switched off while cho looks at something new, nothing of it is kept.
+    desk.core.add_highlight(&desk.book, 0, 18, 44, "yellow", "").unwrap();
+    desk.mode("slow");
+    let before = requests().len();
+    leave();
+    wait_for("another look", || requests().len() > before);
+    switch(false);
+    desk.mode("ok");
+    settle();
+    assert_eq!(memories()["reader"], json!([]));
+}
+
 // One test, because the address of the API belongs to the whole process.
 #[test]
 fn talks_to_the_api() {
@@ -130,6 +198,34 @@ fn talks_to_the_api() {
     let chapter = || desk.call("chapter.get", json!({ "part": 0 })).unwrap().0;
     wait_for("the chapter is ready", || chapter()["status"] == "ready");
     assert_eq!(chapter()["quiz"].as_array().unwrap().len(), 4);
+
+    // It has questions about the reader's thoughts. An answer is kept, and is in the chat with its question.
+    let thoughts = || chapter()["thoughts"].clone();
+    let question = thoughts()[0]["question"].clone();
+    assert!(thoughts()[0]["at"].is_array() && thoughts()[0]["answer"].is_null());
+    let answer = |text: &str| desk.call("chat.ask", json!({ "page": PAGE, "text": text, "about": question, "thought": 0, "ahead": false }));
+    let said = answer("I <doubt> it").unwrap().0;
+    let who: Vec<_> = said.as_array().unwrap().iter().map(|m| (m["who"].as_str().unwrap(), m["text"].as_str().unwrap())).collect();
+    assert_eq!(who, [("cho", question.as_str().unwrap()), ("reader", "I <doubt> it"), ("cho", "An answer.")]);
+    let sent = requests().pop().unwrap()["messages"].as_array().unwrap().last().unwrap()["content"].to_string();
+    assert!(sent.contains("<your_question>") && sent.contains("<task>") && sent.contains("I &lt;doubt> it"), "{sent}");
+    assert_eq!((&thoughts()[0]["answer"], &thoughts()[0]["reply"]), (&json!("I <doubt> it"), &json!("An answer.")));
+
+    // Without a connection it is kept as well.
+    desk.mode("billing");
+    assert_eq!(answer("I changed my mind").unwrap_err(), AiError::Billing);
+    desk.mode("ok");
+    assert_eq!((&thoughts()[0]["answer"], &thoughts()[0]["reply"]), (&json!("I changed my mind"), &Value::Null));
+    answer("I changed my mind").unwrap();
+
+    // A chapter from an older cho has none until the reader asks for them.
+    let db = rusqlite::Connection::open(dir.path().join("lib/assistant.db")).unwrap();
+    db.execute_batch("UPDATE chapters SET material = json_remove(material, '$.thoughts')").unwrap();
+    assert_eq!(thoughts(), Value::Null);
+    let now = desk.call("thoughts.prepare", json!({ "part": 0 })).unwrap().0;
+    assert_eq!((now["quiz"].as_array().unwrap().len(), now["thoughts"][0]["at"].is_array()), (4, true));
+
+    remembers_the_reader(&desk, dir.path());
 
     // The other provider starts its own conversation, and says what is missing.
     desk.call("settings", json!({ "change": { "provider": "claude_code" } })).unwrap();

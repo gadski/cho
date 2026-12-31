@@ -1,10 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-#[cfg(target_os = "macos")]
-mod speech;
-#[cfg(not(target_os = "macos"))]
-#[path = "silence.rs"]
-mod speech;
 mod update;
 
 use cho_ai::keys::Keychain;
@@ -100,7 +95,6 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Opened::default())
         .manage(update::Updates::default())
-        .manage(speech::Speech::default())
         .setup(|app| {
             let dir = match std::env::var_os("CHO_DATA") {
                 Some(dir) => PathBuf::from(dir),
@@ -137,8 +131,6 @@ fn main() {
             save_text,
             take_opened,
             open_url,
-            speech::speak,
-            speech::hush,
             update::update_check,
             update::update_download,
             update::update_install
