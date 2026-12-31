@@ -131,6 +131,31 @@ fn talks_to_the_api() {
     wait_for("the chapter is ready", || chapter()["status"] == "ready");
     assert_eq!(chapter()["quiz"].as_array().unwrap().len(), 4);
 
+    // It has questions about the reader's thoughts. An answer is kept, and is in the chat with its question.
+    let thoughts = || chapter()["thoughts"].clone();
+    let question = thoughts()[0]["question"].clone();
+    assert!(thoughts()[0]["at"].is_array() && thoughts()[0]["answer"].is_null());
+    let answer = |text: &str| desk.call("chat.ask", json!({ "page": PAGE, "text": text, "about": question, "thought": 0, "ahead": false }));
+    let said = answer("I <doubt> it").unwrap().0;
+    let who: Vec<_> = said.as_array().unwrap().iter().map(|m| (m["who"].as_str().unwrap(), m["text"].as_str().unwrap())).collect();
+    assert_eq!(who, [("cho", question.as_str().unwrap()), ("reader", "I <doubt> it"), ("cho", "An answer.")]);
+    let sent = requests().pop().unwrap()["messages"].as_array().unwrap().last().unwrap()["content"].to_string();
+    assert!(sent.contains("<your_question>") && sent.contains("<task>") && sent.contains("I &lt;doubt> it"), "{sent}");
+    assert_eq!((&thoughts()[0]["answer"], &thoughts()[0]["reply"]), (&json!("I <doubt> it"), &json!("An answer.")));
+
+    // Without a connection it is kept as well.
+    desk.mode("billing");
+    assert_eq!(answer("I changed my mind").unwrap_err(), AiError::Billing);
+    desk.mode("ok");
+    assert_eq!((&thoughts()[0]["answer"], &thoughts()[0]["reply"]), (&json!("I changed my mind"), &Value::Null));
+
+    // A chapter from an older cho has none until the reader asks for them.
+    let db = rusqlite::Connection::open(dir.path().join("lib/assistant.db")).unwrap();
+    db.execute_batch("UPDATE chapters SET material = json_remove(material, '$.thoughts')").unwrap();
+    assert_eq!(thoughts(), Value::Null);
+    let now = desk.call("thoughts.prepare", json!({ "part": 0 })).unwrap().0;
+    assert_eq!((now["quiz"].as_array().unwrap().len(), now["thoughts"][0]["at"].is_array()), (4, true));
+
     // The other provider starts its own conversation, and says what is missing.
     desk.call("settings", json!({ "change": { "provider": "claude_code" } })).unwrap();
     let missing = ask("Hello?").unwrap_err();

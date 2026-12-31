@@ -112,7 +112,7 @@
   </section>
   <section>
     <h3>While you read</h3>
-    <label class="row">Comments from the panda
+    <label class="row">Comments and questions from the panda
       <input type="checkbox" checked={settings.charm} onchange={(e) => change({ charm: e.currentTarget.checked })} /></label>
     <label class="row">Prepare main points and a quiz early in each chapter
       <input type="checkbox" checked={settings.prepare} onchange={(e) => change({ prepare: e.currentTarget.checked })} /></label>

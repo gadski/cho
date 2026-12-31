@@ -116,7 +116,7 @@ as `POST /api/assist/<method>`. The interface side starts in `ui/src/lib/assist.
 | `prompts.rs` | Every prompt and answer schema. Raise `PREP_VERSION` when prepared chapters should be made again. |
 | `reading.rs` | What the reader has seen, and search in the rest. |
 | `chat.rs` | The conversation about a book, and answers from further ahead. |
-| `chapters.rs` | Main points, quiz and the charm's comments, prepared once 10% of a chapter is read. |
+| `chapters.rs` | Main points, quiz, the charm's comments and the questions about the reader's thoughts, prepared once 10% of a chapter is read. |
 | `words.rs` | The vocabulary: which translations are words, their sentences, and the files for Anki and spreadsheets. |
 | `dictionary.rs` | What the dictionaries of the Mac say about a word, and the language of a word. |
 | `repair.rs` | Checks of doubtful PDF pages. |
@@ -138,6 +138,9 @@ Rules that are easy to break:
 - The Anki file names each note by the id of its word. Never change how that id is made, or a second import doubles every card.
 - A book without contents gets questions but no main points or quiz, because its parts are cut at arbitrary places.
 - A PDF scrolls, so its chapter end does not take over the page. The footer offers it once the next chapter begins.
+- cho asks what the reader thinks: in the margin, where a comment has `ask`, and at the chapter end (`ui/src/Thought.svelte`). These questions have no right answer, so
+  never grade them. An answer goes to `chat.ask` with `thought`, is saved in the table `thoughts` before cho replies, and is in the chat after its question.
+  Chapters prepared before `PREP_VERSION` 2 have no such questions. `thoughts.prepare` adds them when the reader asks.
 - The charm speaks at most twice a chapter, once if its comments go unopened (`chapters.rs`, `ui/src/lib/charm.ts`).
 - The sleeping panda moves for a few seconds at a time and never loops (`ui/src/lib/idle.ts`). Between moves nothing is animated, and with Reduce Motion it never moves.
 - The API key goes in through `key.set` and never comes back out. Only its last four characters do. Never log it.

@@ -34,6 +34,8 @@ pub struct Ask {
     /// The text is the reader's own comment on the passage, and they want to know what cho thinks of it.
     #[serde(default)]
     comment: bool,
+    /// The chapter whose question the reader answers. `about` is the question.
+    thought: Option<usize>,
     /// The reader lifted the spoiler limit.
     #[serde(default)]
     ahead: bool,
@@ -120,6 +122,14 @@ impl Assistant {
             }
             None => None,
         };
+        let thought = match (ask.thought, &ask.about) {
+            (Some(index), Some(question)) => Some((self.part(book, index)?.text_hash, question)),
+            _ => None,
+        };
+        // Kept before cho replies, so that it is not lost when there is no connection.
+        if let Some((hash, question)) = &thought {
+            self.store.save_thought(book, hash, question, ask.text.trim())?;
+        }
         let slot = self.slot(&format!("chat:{book}"));
         let mut talk = lock(&slot);
         let mut chat = self.current_chat(book)?;
@@ -158,7 +168,14 @@ impl Assistant {
         drop(talk);
 
         let (text, mark) = split_mark(&done.text);
-        let mut new = vec![self.store.add_message(book, chat.chat, from_reader(&ask.text, quote))?];
+        let mut new = vec![];
+        if let Some((hash, question)) = &thought {
+            new.push(self.store.add_message(book, chat.chat, from_cho(question))?);
+            if !text.is_empty() {
+                self.store.save_reply(book, hash, question, text)?;
+            }
+        }
+        new.push(self.store.add_message(book, chat.chat, from_reader(&ask.text, quote))?);
         let marked = mark.is_some();
         let (words, follow) = match mark {
             Some(Mark::Spoil(words)) => (words, true),
@@ -286,7 +303,11 @@ impl Assistant {
         if let Some(q) = quote {
             tag("selection", &esc(&q.text));
         }
-        tag("earlier_answer", &esc(ask.about.as_deref().unwrap_or("")));
+        let about = if ask.thought.is_some() { "your_question" } else { "earlier_answer" };
+        tag(about, &esc(ask.about.as_deref().unwrap_or("")));
+        if ask.thought.is_some() {
+            tag("task", prompts::THOUGHT);
+        }
         if ask.comment {
             tag("task", prompts::OPINION);
         }
