@@ -152,7 +152,8 @@ Rules that are easy to break:
   never grade them. An answer goes to `chat.ask` with `thought`, is saved in the table `thoughts` before cho replies, and is in the chat after its question.
   Chapters prepared before `PREP_VERSION` 2 have no such questions. `thoughts.prepare` adds them when the reader asks.
 - The charm speaks at most twice a chapter, once if its comments go unopened (`chapters.rs`, `ui/src/lib/charm.ts`).
-- The sleeping panda moves for a few seconds at a time and never loops (`ui/src/lib/idle.ts`). Between moves nothing is animated, and with Reduce Motion it never moves.
+- The panda sits and naps between the buttons and the text, in a strip which `LANE` in `design.ts` keeps free (`ui/src/Cho.svelte`).
+  It keeps still while anything is open, while the window is hidden, after four minutes on one page, and always with Reduce Motion.
 - The API key goes in through `key.set` and never comes back out. Only its last four characters do. Never log it.
 - The API refuses a conversation whose past was changed, so `api::Talk` only adds to it.
 - Changing the provider or the model starts new conversations. The chat's messages are ours, so it goes on.

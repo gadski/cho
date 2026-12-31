@@ -2,7 +2,7 @@
   // The reader's notes, as if written into the book: a wavy line under the sentence, the words in the nearer margin
   // and an arrow between them.
   import { BARE, onPage, type Highlight, type Side } from './lib/api';
-  import { MARGIN_GAP } from './lib/design';
+  import { LANE, MARGIN_GAP } from './lib/design';
   import { arrow, grain, linesEach, random, sides, stack, stroke, underline } from './lib/pencil';
   import type { BookView, Line, Passage } from './lib/view';
 
@@ -16,7 +16,7 @@
     margin: number | null;
     /** Where the text begins in the window. If there is enough room before it, notes also go there. */
     before: number;
-    /** The panda rests in the right margin above this, measured on the sheet. */
+    /** The panda may have a comment in the right margin above this, measured on the sheet. */
     top: number;
     /** The note that is open in its window, which shows the words. */
     editing: string | null;
@@ -76,7 +76,8 @@
     const origin = view.sheet.getBoundingClientRect().left;
     const [start, end] = [before - origin, margin - origin];
     const width = { left: Math.min(WIDTH, start - MARGIN_GAP - INDENT - TURN), right: WIDTH };
-    const from = { left: 4, right: top };
+    // A sheet that fills the window begins under the bar, where the panda walks.
+    const from = { left: view.room === null ? 4 : LANE, right: top };
     const bottom = view.room ?? Infinity;
     // The margin must not depend on the real height, which depends on the width of the margin.
     const guess = (text: string, side: 'left' | 'right') =>

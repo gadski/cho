@@ -10,19 +10,22 @@ export const THEMES = {
     page: '#F7F8F6', desk: '#ECEFED', card: '#FFFFFF', ink: '#1C2028', mute: '#596070',
     line: '#DADEDD', 'line-strong': '#BCC2C6', mark: '#FFE066', 'mark-ink': '#1C2028', pencil: '#3F434D',
     blue: '#2F43C8', 'on-blue': '#FFFFFF', tint: '#E6EAFB',
-    'panda-dark': '#1C2028', 'panda-face': '#FFFFFF', 'panda-leaf': '#4F8F45',
+    'panda-dark': '#1C2028', 'panda-fur': '#474A5C', 'panda-face': '#FFFFFF', 'panda-shade': '#D8DAE8',
+    'panda-tongue': '#F2637B', 'panda-leaf': '#5DB04F',
   },
   sepia: {
     page: '#F1E7D3', desk: '#E7DBC3', card: '#FAF3E4', ink: '#33291C', mute: '#6A5A43',
     line: '#DCCDB0', 'line-strong': '#BBA988', mark: '#F7CF52', 'mark-ink': '#2A2114', pencil: '#4A4136',
     blue: '#2C3FA8', 'on-blue': '#FFFFFF', tint: '#DFDDE3',
-    'panda-dark': '#33291C', 'panda-face': '#FFFBF0', 'panda-leaf': '#5C8A3C',
+    'panda-dark': '#2C2218', 'panda-fur': '#5A4B3B', 'panda-face': '#FFFBF0', 'panda-shade': '#E3D6C0',
+    'panda-tongue': '#EA6A6A', 'panda-leaf': '#71A748',
   },
   dark: {
     page: '#15171C', desk: '#101216', card: '#1D2027', ink: '#D3D6DC', mute: '#989FAD',
     line: '#2B2F38', 'line-strong': '#454B57', mark: '#5E5010', 'mark-ink': '#FFF1B8', pencil: '#C3C7D0',
     blue: '#A9B5FF', 'on-blue': '#12141A', tint: '#232946',
-    'panda-dark': '#626C80', 'panda-face': '#ECEEF4', 'panda-leaf': '#7DB870',
+    'panda-dark': '#08090C', 'panda-fur': '#666F86', 'panda-face': '#F1F2F7', 'panda-shade': '#BFC4D6',
+    'panda-tongue': '#F0708A', 'panda-leaf': '#74BD66',
   },
 } as const;
 export type Theme = keyof typeof THEMES;
@@ -39,6 +42,8 @@ export type Size = keyof typeof SIZES;
 export const MARGIN_GAP = 28;
 /** Room at each side of the window for the arrow that turns the page. */
 export const EDGE = 72;
+/** The text begins this far under the bar. cho sits there, between the buttons and the text. */
+export const LANE = 32;
 /** Free space to the right of the text: the gap, a card of 316px, and the arrow with its 14px from the window. */
 export const MARGIN = MARGIN_GAP + 316 + 58;
 
