@@ -153,11 +153,16 @@ impl Assistant {
         for (question, answer, verdict) in self.store.quiz_answers(book)? {
             add(true, format!("quiz question: {} | the reader's answer ({verdict}): {}", esc(&short(&question)), esc(&short(&answer))));
         }
-        for (question, answer) in self.store.thoughts(book)? {
-            add(true, format!("cho asked: {} | the reader's thoughts: {}", esc(&short(&question)), esc(&short(&answer))));
+        let thoughts = self.store.thoughts(book)?;
+        for (question, answer) in &thoughts {
+            add(true, format!("cho asked: {} | the reader's thoughts: {}", esc(&short(question)), esc(&short(answer))));
         }
         self.store.chat(book)?;
         for m in self.store.messages(book)?.into_iter().filter(|m| m.spoiler.is_none()) {
+            // These are in the chat too. Told twice, a single thought would look like a habit.
+            if thoughts.iter().any(|(question, answer)| m.text == *question || m.text.trim() == answer) {
+                continue;
+            }
             let about = m.quote.map_or(String::new(), |q| format!(" (about the passage: {})", esc(&short(&q.text))));
             add(m.who == "reader", format!("chat, {}{about}: {}", m.who, esc(&short(&m.text))));
         }

@@ -95,6 +95,28 @@ CREATE TABLE words (
 );
 ";
 
+/// What the reader thinks, in answer to questions of cho. Made when the file is opened. `user_version`
+/// stays 1 for the same reason as above.
+const THOUGHTS: &str = "
+CREATE TABLE IF NOT EXISTS thoughts (
+    book TEXT NOT NULL,
+    hash TEXT NOT NULL,             -- of the chapter's text
+    question TEXT NOT NULL,
+    answer TEXT NOT NULL,
+    created_at INTEGER NOT NULL,    -- of the newest answer
+    reply TEXT,                     -- what cho said to it
+    PRIMARY KEY (book, hash, question)
+);
+";
+
+/// An answer of the reader to a question of cho.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Thought {
+    pub question: String,
+    pub answer: String,
+    pub reply: Option<String>,
+}
+
 /// Made when the file is opened. `user_version` stays 1 for the same reason.
 const MEMORY: &str = "
 CREATE TABLE IF NOT EXISTS memories (
@@ -208,6 +230,7 @@ impl Store {
             1 => {}
             _ => anyhow::bail!("The assistant's data was made by a newer version of cho"),
         }
+        db.execute_batch(THOUGHTS)?;
         // Forgotten memories must not stay readable in the file.
         db.pragma_update(None, "secure_delete", true)?;
         db.execute_batch(MEMORY)?;
@@ -402,6 +425,42 @@ impl Store {
         Ok(())
     }
 
+    /// Gives a chapter that was prepared by an older cho its questions about the reader's thoughts.
+    pub fn add_questions(&self, book: &str, hash: &str, questions: &Value) -> Result<()> {
+        lock(&self.0).execute(
+            "UPDATE chapters SET material = json_set(material, '$.thoughts', json(?3)) WHERE book = ?1 AND hash = ?2",
+            params![book, hash, questions.to_string()],
+        )?;
+        Ok(())
+    }
+
+    // ---- Thoughts ----------------------------------------------------------------------
+
+    /// A new answer to the same question replaces the old one and the reply to it.
+    pub fn save_thought(&self, book: &str, hash: &str, question: &str, answer: &str) -> Result<()> {
+        lock(&self.0).execute(
+            "INSERT OR REPLACE INTO thoughts (book, hash, question, answer, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![book, hash, question, answer, now()],
+        )?;
+        Ok(())
+    }
+
+    pub fn save_reply(&self, book: &str, hash: &str, question: &str, reply: &str) -> Result<()> {
+        lock(&self.0).execute(
+            "UPDATE thoughts SET reply = ?4 WHERE book = ?1 AND hash = ?2 AND question = ?3",
+            [book, hash, question, reply],
+        )?;
+        Ok(())
+    }
+
+    /// What the reader answered in a chapter, the oldest first.
+    pub fn chapter_thoughts(&self, book: &str, hash: &str) -> Result<Vec<Thought>> {
+        let db = lock(&self.0);
+        let mut q = db.prepare("SELECT question, answer, reply FROM thoughts WHERE book = ?1 AND hash = ?2 ORDER BY created_at, rowid")?;
+        let rows = q.query_map([book, hash], |r| Ok(Thought { question: r.get(0)?, answer: r.get(1)?, reply: r.get(2)? }))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Follows the text of a book after it was put together anew: passages in chats, and what was
     /// prepared for chapters, which the reader may have changed. `chapters` are the new ones.
     pub fn move_places(&self, book: &str, moves: &Moves, chapters: &[(Pos, Pos, String)]) -> Result<()> {
@@ -456,6 +515,7 @@ impl Store {
             )?;
             if *new != hash {
                 tx.execute("UPDATE quiz_answers SET hash = ?3 WHERE book = ?1 AND hash = ?2", [book, &hash, new])?;
+                tx.execute("UPDATE OR REPLACE thoughts SET hash = ?3 WHERE book = ?1 AND hash = ?2", [book, &hash, new])?;
                 tx.execute("UPDATE OR REPLACE moments_shown SET hash = ?3 WHERE book = ?1 AND hash = ?2", [book, &hash, new])?;
             }
         }
@@ -664,6 +724,9 @@ mod tests {
         let point = Point { id: "p1".into(), text: "Mine".into(), basis: "text".into(), at: Some((3, 5, 9)), original: None };
         store.save_prepared("b", "old", 1, "m", &json!({ "quiz": [{ "at": [4, 1, 2] }] }), &[point]).unwrap();
         store.save_quiz_answer("b", "old", "q", "a", "partly").unwrap();
+        store.save_thought("b", "old", "And you?", "First").unwrap();
+        store.save_reply("b", "old", "And you?", "Oh").unwrap();
+        store.save_thought("b", "old", "And you?", "Second").unwrap();
         store.save_answer("b", "translate", "Russian", &Quote { section: 3, start: 5, end: 9, text: "word".into() }, "a").unwrap();
         store.moment_shown("b", "old", 0, true).unwrap();
 
@@ -676,6 +739,8 @@ mod tests {
         assert_eq!(ready.points[0].at, Some((1, 305, 309)));
         assert_eq!(ready.material["quiz"][0]["at"], json!([1, 401, 402]));
         assert_eq!(store.moments_shown("b", "two").unwrap(), [0]);
+        let thought = Thought { question: "And you?".into(), answer: "Second".into(), reply: None };
+        assert_eq!(store.chapter_thoughts("b", "two").unwrap(), [thought], "a new answer drops the reply to the old one");
         assert_eq!(store.messages("b").unwrap()[0].quote.as_ref().unwrap().start, 305);
         assert!(store.chat("b").unwrap().session.is_none());
         assert_eq!(store.old_translations().unwrap()[0].2.start, 305, "also before there is a vocabulary");

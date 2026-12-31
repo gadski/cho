@@ -2,8 +2,8 @@
   import Icon from './Icon.svelte';
   import { takeFocus } from './lib/focus';
 
-  let { value = $bindable(''), placeholder, focus = false, busy = false, send, stop, leave }: {
-    value?: string; placeholder: string; focus?: boolean;
+  let { value = $bindable(''), placeholder, label = placeholder, focus = false, busy = false, send, stop, leave }: {
+    value?: string; placeholder: string; label?: string; focus?: boolean;
     /** While an answer is written the button stops it. */
     busy?: boolean;
     send: () => void; stop?: () => void; leave: () => void;
@@ -11,7 +11,7 @@
 </script>
 
 <div class="field ask">
-  <textarea rows="1" aria-label={placeholder} {placeholder} {@attach focus && takeFocus} bind:value
+  <textarea rows="1" aria-label={label} {placeholder} {@attach focus && takeFocus} bind:value
     onkeydown={(e) => {
       e.stopPropagation();
       if (e.key === 'Escape') leave();

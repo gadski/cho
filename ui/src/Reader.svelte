@@ -305,8 +305,8 @@
   const page = (): Page => ({ section: place!.section, start: place!.start, end: place!.end });
 
   let cards = 0;
-  function openCard(kind: Card['kind'], at: Quote, box: Box, comment?: string) {
-    card = { key: `card-${++cards}`, kind, at, box, comment };
+  function openCard(kind: Card['kind'], at: Quote, box: Box, comment?: string, part?: number) {
+    card = { key: `card-${++cards}`, kind, at, box, comment, part };
     cardTall = 0;
     cardThinking = false;
     active = null;
@@ -374,7 +374,7 @@
     if (!moment) return toggleChat();
     const { part, moment: m, box } = moment;
     void assist.momentShown({ book: id, part }, m.index, true);
-    openCard('comment', { section: m.section, start: m.start, end: m.end, text: m.text }, box, m.comment);
+    openCard(m.ask ? 'question' : 'comment', { section: m.section, start: m.start, end: m.end, text: m.text }, box, m.comment, part);
   }
 
   /** True when the page is the last of a chapter whose summary is ready or under way. */
@@ -782,7 +782,7 @@
 
 {#if settings?.charm && place && !status && !homeless && !(chat && strip) && !(card && strip)}
   <button class={['charm', panda.mood]} style={panda.style}
-    aria-label={moment ? 'cho has a comment on this page' : 'Discuss the book'} onclick={touchCharm}>
+    aria-label={moment ? `cho has a ${moment.moment.ask ? 'question' : 'comment'} on this page` : 'Discuss the book'} onclick={touchCharm}>
     {#key perch}<span><Panda mood={panda.mood} size={panda.size} twitch={panda.mood === 'comment'} {move} /></span>{/key}
   </button>
 {/if}
@@ -797,7 +797,7 @@
 {#if end}
   {#key end.part}
     <div hidden={!end.open}>
-      <ChapterEnd book={id} part={end.part} marked={markedIn(parts[end.part])}
+      <ChapterEnd book={id} part={end.part} {talk} {page} chat={() => { end!.open = false; chat = true; options = false; }} marked={markedIn(parts[end.part])}
         next={nextPart ? { title: nextPart.title, go: () => { const to = nextPart!; end = null; jump(to.start); } } : null}
         back={() => (end!.open = false)}
         show={([section, start, stop]: Range) => jump({ section, offset: start }, { start, end: stop })} />

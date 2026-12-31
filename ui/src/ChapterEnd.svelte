@@ -1,20 +1,23 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import { BARE, type Highlight } from './lib/api';
-  import { assist, type Chapter, type Edit, type Point, type Question, type Range, type Verdict } from './lib/assist';
+  import { assist, type Chapter, type Edit, type Point, type Page, type Question, type Range, type Verdict } from './lib/assist';
+  import type { Conversation } from './lib/conversation.svelte';
   import { takeFocus } from './lib/focus';
   import Ask from './Ask.svelte';
   import Icon from './Icon.svelte';
   import Panda from './Panda.svelte';
   import Problem from './Problem.svelte';
+  import Thought from './Thought.svelte';
 
-  let { book, part, marked, next, back, show }: {
-    book: string; part: number;
+  let { book, part, talk, page, marked, next, back, show, chat }: {
+    book: string; part: number; talk: Conversation; page: () => Page;
     /** What the reader highlighted in this chapter. */
     marked: Highlight[];
     /** The next chapter's title, if there is one. */
     next: { title: string; go: () => void } | null;
-    back: () => void; show: (at: Range) => void;
+    back: () => void; show: (at: Range) => void; chat: () => void;
   } = $props();
 
   // The reader mounts a new one for each chapter.
@@ -38,6 +41,31 @@
     guard(load());
     return () => clearTimeout(timer);
   });
+
+  // ---- Thoughts -------------------------------------------------------------------------
+
+  /** Questions that got an answer since the chapter was loaded. */
+  const answered = new SvelteSet<string>();
+  let turn = $state(0);
+  const unanswered = $derived((chapter?.thoughts ?? []).filter((t) => t.answer === null && !answered.has(t.question)));
+  /** One question at a time, so that it does not look like a form. Those with an answer stay. */
+  const asked = $derived.by(() => {
+    const now = unanswered[turn % unanswered.length];
+    return (chapter?.thoughts ?? []).filter((t) => t === now || !unanswered.includes(t));
+  });
+  let asking = $state(false);
+  let askError = $state.raw<unknown>(null);
+  /** For a chapter that an older cho prepared, without questions. */
+  async function askMe() {
+    asking = true;
+    askError = null;
+    try {
+      chapter = await assist.askThoughts(at);
+    } catch (e) {
+      askError = e;
+    }
+    asking = false;
+  }
 
   // ---- Main points ----------------------------------------------------------------------
 
@@ -210,13 +238,29 @@
       {/if}
       <section class={['side', quiz && 'alone']}>
         {#if !quiz}
+          {#if chapter.thoughts?.length}
+            <h2>What do you think?</h2>
+            <div class="thoughts">
+              {#each asked as t (t.question)}
+                <Thought thought={t} {part} {talk} {page} {show} {chat} answered={() => answered.add(t.question)} another={unanswered.length > 1 ? () => turn++ : undefined} />
+              {/each}
+            </div>
+          {:else if !chapter.thoughts}
+            <h2>What do you think?</h2>
+            {#if asking}<p class="wait" role="status"><Panda size={30} mood="thinking" />cho is looking for a good question</p>
+            {:else}
+              {#if askError}<Problem error={askError} />{/if}
+              <p class="mute">cho can ask what you think about details of this chapter.</p>
+              <button class="btn outline big" onclick={askMe}>Ask me</button>
+            {/if}
+          {/if}
           {#if chapter.quiz?.length}
             <h2>Test yourself</h2>
             <p class="mute">{chapter.quiz.length} choices and one answer in your own words. The main points hide while you answer.</p>
             <button class="btn primary big" onclick={start}>Start the quiz</button>
           {/if}
           {#if marked.length}
-            <h2 class="yours">You marked in this chapter</h2>
+            <h2>You marked in this chapter</h2>
             {#each marked as h (h.id)}<p class="mark"><span class={h.color === BARE ? 'commented' : 'marked'}>{h.text}</span></p>{/each}
           {/if}
         {:else if question}
@@ -298,9 +342,10 @@
   .side > .big { align-self: flex-start; min-height: 44px; padding: 0 18px; }
   .side.alone { width: min(640px, 100%); padding-top: 4vh; }
   .side.alone textarea { min-height: 120px; font-size: 16px; line-height: 25px; }
-  .yours { margin-top: 28px; }
+  .side > :global(* + h2) { margin-top: 28px; }
+  .thoughts { display: flex; flex-direction: column; gap: 24px; }
   .mark { font: 400 17px/28px var(--book-font); }
-  .question { font: 500 22px/31px var(--book-font); margin-bottom: 6px; }
+  .side > .question { margin-top: 0; font: 500 22px/31px var(--book-font); margin-bottom: 6px; }
   .option { white-space: normal; text-align: left; justify-content: space-between; gap: 16px; padding: 12px 14px; font: 400 15px/22px var(--ui-font); box-shadow: inset 0 0 0 1px var(--line-strong); }
   .option[aria-disabled='true']:hover { background: none; }
   .option small { display: block; margin-top: 6px; font-size: 14px; line-height: 21px; color: var(--mute); }

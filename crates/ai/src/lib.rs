@@ -241,6 +241,7 @@ impl Assistant {
                 self.prepare(&book()?, arg(p, "part")?)?;
                 self.chapter(&book()?, arg(p, "part")?)?
             }
+            "thoughts.prepare" => self.ask_thoughts(&book()?, arg(p, "part")?, stop)?,
             "points.edit" => self.edit_point(&book()?, arg(p, "part")?, &arg::<String>(p, "id")?, &arg::<String>(p, "text")?)?,
             "points.debate" => self.debate(&book()?, arg(p, "part")?, &arg::<String>(p, "id")?, &arg::<String>(p, "text")?, arg(p, "said")?, stop)?,
             "points.accept" => self.accept(&book()?, arg(p, "part")?, arg(p, "edits")?)?,
