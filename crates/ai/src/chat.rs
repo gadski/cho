@@ -327,6 +327,9 @@ impl Assistant {
             }
             tag("task", &prompts::opinion(quote.is_some()));
         }
+        if ask.thought.is_none() && !ask.comment {
+            tag("length", prompts::BRIEF);
+        }
         m.push('\n');
         m.push_str(&esc(ask.text.trim()));
         Ok(m)

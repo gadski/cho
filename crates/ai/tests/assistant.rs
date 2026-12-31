@@ -105,12 +105,14 @@ fn talks_to_claude_code() {
     assert!(sent[0].to_string().contains("Alpha beta gamma") && !sent[1].to_string().contains("Alpha beta gamma"), "text is sent once");
     assert!(sent.iter().all(|m| !m.to_string().contains("butler")));
 
+    assert!(sent.iter().all(|m| m.to_string().contains("<length>")), "a question asks for a short answer");
+
     // A comment goes with its passage and the request for an opinion, and is kept as the reader wrote it.
     let opinion = json!({ "page": PAGE, "text": "Beta <matters> most", "quote": { "section": 0, "start": 0, "end": 17 }, "comment": true, "ahead": false });
     let (said, _) = desk.call("chat.ask", opinion).unwrap();
     assert_eq!((said[0]["text"].as_str(), said[0]["quote"]["text"].as_str()), (Some("Beta <matters> most"), Some("Alpha beta gamma.")));
     let sent = desk.heard("message").last().unwrap().as_str().unwrap().to_string();
-    assert!(sent.contains("<selection>\nAlpha beta gamma.") && sent.contains("<task>") && sent.ends_with("Beta &lt;matters> most"), "{sent}");
+    assert!(sent.contains("<selection>\nAlpha beta gamma.") && sent.contains("<task>") && !sent.contains("<length>") && sent.ends_with("Beta &lt;matters> most"), "{sent}");
 
     // A note on the page has no passage. The line beside it goes along, but is not kept as what the note is about.
     let note = json!({ "page": PAGE, "text": "Read again", "beside": { "section": 0, "start": 0, "end": 17 }, "comment": true, "ahead": false });
