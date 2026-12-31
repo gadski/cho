@@ -158,7 +158,7 @@ impl Assistant {
             .core
             .highlights(Some(book), "")?
             .iter()
-            .filter(|h| (h.section, h.start) < (part.start.section, part.start.offset))
+            .filter(|h| !h.text.is_empty() && (h.section, h.start) < (part.start.section, part.start.offset))
             .map(|h| format!("[{}] {}", esc(h.chapter.as_deref().unwrap_or("")), esc(&h.text)))
             .collect();
         let saved = saved[saved.len().saturating_sub(40)..].join("\n");

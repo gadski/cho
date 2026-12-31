@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount, setContext, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { api, BARE, hush, openUrl, speak, type Book, type Highlight, type Hit, type OpenBook, type Pos } from './lib/api';
+  import { api, BARE, onPage, hush, openUrl, speak, type Book, type Highlight, type Hit, type OpenBook, type Pos, type Side } from './lib/api';
   import type { Span } from './lib/anchors';
   import { assist, type Follow, type Moment, type Page, type Part, type Quote, type Range, type Settings } from './lib/assist';
   import { Conversation } from './lib/conversation.svelte';
@@ -24,7 +24,7 @@
 
   let { id, at, style, chosen, setStyle, library, allHighlights, vocabulary }: {
     id: string;
-    at?: { pos: Pos; mark: Span };
+    at?: { pos: Pos; mark?: Span };
     /** What is on screen; `chosen` still says "system" when the theme follows macOS. */
     style: Shown;
     chosen: Style;
@@ -45,7 +45,7 @@
   let markTall = $state(0);
   /** Counts how often the text took a new place. */
   let drawn = $state(0);
-  /** Where notes are written in the margin, in window coordinates. */
+  /** Where notes are written in the right margin, in window coordinates. */
   let written = $state.raw<{ top: number; bottom: number }[]>([]);
   let panel = $state<'contents' | 'search' | 'style' | null>(null);
   let status = $state('Opening…');
@@ -88,6 +88,8 @@
   let check = $state<CheckState>('none');
   let checking = $state('');
   const marked = $derived(highlights.find((h) => h.id === active?.id));
+  /** The same, if it has a passage to explain or to read aloud. */
+  const passage = $derived(marked && !onPage(marked) ? marked : undefined);
   const chapter = $derived.by(() => {
     if (!open || !place) return null;
     // A page belongs to the last chapter that starts on or before it.
@@ -276,15 +278,17 @@
           KeyT: () => about('translate'),
           KeyA: () => about('ask'),
           KeyR: () => {
-            const text = (active && marked) || selected || (view?.selectAtPointer() && selected);
+            const text = (active && passage) || selected || (view?.selectAtPointer() && selected);
             if (text) say(text.text);
           },
           KeyD: () => toggleChat(),
+          KeyN: () => writeHere(),
           KeyM: () => {
             if (active) active = { ...active, fresh: true };
             else if (selected || view?.selectAtPointer()) void highlight(BARE);
           },
           KeyH: () => {
+            if (active && marked && !passage) return;
             if (active) void removeActive();
             else if (selected || view?.selectAtPointer()) void highlight();
           },
@@ -314,6 +318,7 @@
   /** Explains, translates or asks about what is selected, or the sentence under the pointer. */
   function about(kind: 'explain' | 'translate' | 'ask' | 'opinion', comment?: string) {
     let at: (Spot & { text: string; box: Box }) | null = selected;
+    if (active && marked && !passage) return;
     if (active && marked) at = { ...marked, box: active.box };
     if (!at && view?.selectAtPointer()) at = selected;
     if (!at) return;
@@ -410,7 +415,7 @@
     return entry ? [[entry.index, i] as const] : [];
   })));
   const nextPart = $derived(end ? parts.find((p, i) => i > end!.part && p.kind === 'body') : undefined);
-  const markedIn = (part: Part) => highlights.filter((h) =>
+  const markedIn = (part: Part) => highlights.filter((h) => !onPage(h) &&
     (h.section > part.start.section || (h.section === part.start.section && h.start >= part.start.offset)) &&
     (h.section < part.end.section || (h.section === part.end.section && h.start < part.end.offset)));
 
@@ -433,6 +438,28 @@
     } catch (e) {
       failed(e);
     }
+  }
+
+  /** Opens a new note in a margin, about no sentence. */
+  async function writeOnPage(side: Side, y: number) {
+    const at = view?.textAt(y, side);
+    if (!at) return toast.show('This page has no text that could hold a note in its place');
+    try {
+      const h = await api.addHighlight({ book: id, ...at, color: `page-${side}` });
+      await refreshHighlights();
+      view?.clearSelection();
+      const box = view?.boxOf(h);
+      if (box) active = { id: h.id, box: { ...box, top: y - 12, bottom: y + 12 }, fresh: true };
+    } catch (e) {
+      failed(e);
+    }
+  }
+  /** The same without a double click: at the pointer if it is beside the text, else at the top of the right margin. */
+  function writeHere(point = view?.pointerAt()) {
+    if (!place) return;
+    if (point && point.x < place.before) void writeOnPage('left', point.y);
+    else if (point && place.margin !== null && point.x > place.margin) void writeOnPage('right', point.y);
+    else void writeOnPage('right', COMMENT_TOP + 65);
   }
 
   /** Turns a comment into a highlight with a note. */
@@ -459,19 +486,22 @@
   const CARD_TOP = 110;
   const topOf = (box: Box, tall: number) => Math.min(Math.max(box.top - 8, CARD_TOP), Math.max(CARD_TOP, height - tall - 72));
   /** Beside the sentence when there is a margin, else in the strip under the page. */
-  function beside(box: Box, tall: number): string {
+  function beside(box: Box, tall: number, left = false): string {
     if (!place || place.margin === null) return STRIP;
+    if (left) return `left:${place.before - MARGIN_GAP - 316}px;top:${topOf(box, tall)}px`;
     return `left:${place.margin + MARGIN_GAP}px;top:${topOf(box, tall)}px`;
   }
   /** The height of the menu for selected text: 40px for each row, and the hint under them. */
   const menuTall = $derived(hint.shown ? 350 : 292);
-  /** What a menu or an answer covers of the margin. The notes there make room for it. */
+  /** A note in the left margin opens there, if its window fits. */
+  const atLeft = $derived(!!marked && onPage(marked) === 'left' && !!place && place.before >= MARGIN_GAP + 316);
+  /** What a menu or an answer covers of a margin. The notes there make room for it. */
   const covered = $derived.by(() => {
     if (!place || strip) return null;
     const [box, tall] = card ? [card.box, cardTall] : selected ? [selected.box, menuTall] : active && marked ? [active.box, markTall] : [];
     if (!box) return null;
     const top = topOf(box, tall!);
-    return { top: top - (card ? 44 : 0), bottom: top + tall! };
+    return { side: !card && !selected && atLeft ? 'left' as const : 'right' as const, top: top - (card ? 44 : 0), bottom: top + tall! };
   });
   /** Opens a note that was clicked in the margin, ready to be changed. */
   function openNote(h: Highlight) {
@@ -536,6 +566,7 @@
       panel = null;
       moment = null;
     },
+    margin: (side: Side, y: number) => void writeOnPage(side, y),
     highlight: (hid: string, box: Box) => {
       active = { id: hid, box };
       card = moment = null;
@@ -611,6 +642,7 @@
     {#if open?.book.reflowed}
       <button class={['btn', printed && 'on']} aria-pressed={printed} title="O" onclick={() => void show(!printed).catch(failed)}>Original pages</button>
     {/if}
+    <button class="btn icon write" aria-label="Write on this page" title="Write on this page (N), or double-click a margin" disabled={!place} onclick={() => writeHere(null)}><Icon name="pencil" /></button>
     <button class={['btn icon', panel === 'search' && 'on']} aria-label="Search this book" aria-expanded={panel === 'search'} onclick={() => toggle('search')}><Icon name="search" /></button>
     <button class="btn" disabled={!open} onclick={() => allHighlights(open!.book)}>Highlights</button>
     <button class={['btn aa', panel === 'style' && 'on']} aria-label="Text and theme" aria-expanded={panel === 'style'} onclick={() => toggle('style')}>Aa</button>
@@ -702,7 +734,7 @@
 
 {#if view && !status}
   {#key view}
-    <Pencil {view} notes={highlights} {drawn} margin={place?.margin ?? null} top={settings?.charm === false ? 4 : COMMENT_TOP - 1} editing={active?.id ?? null} {covered} bind:written open={openNote} />
+    <Pencil {view} notes={highlights} {drawn} margin={place?.margin ?? null} before={place?.before ?? 0} top={settings?.charm === false ? 4 : COMMENT_TOP - 1} editing={active?.id ?? null} {covered} bind:written open={openNote} />
   {/key}
 {/if}
 
@@ -729,17 +761,19 @@
   </div>
 {:else if active && marked}
   {const h = $derived(marked)}
-  <div class={['card menu mark', strip && 'strip']} role="group" aria-label={h.color === BARE ? 'Comment' : 'Highlight'} style={beside(active.box, markTall)} bind:clientHeight={markTall}>
-    {#key h.id}<Note highlight={h} focus={active.fresh} done={refreshHighlights} opinion={(note) => about('opinion', note)} />{/key}
+  <div class={['card menu mark', strip && 'strip']} role="group" aria-label={onPage(h) ? 'Note' : h.color === BARE ? 'Comment' : 'Highlight'} style={beside(active.box, markTall, atLeft)} bind:clientHeight={markTall}>
+    {#key h.id}<Note highlight={h} focus={active.fresh} done={refreshHighlights} opinion={passage && ((note) => about('opinion', note))} />{/key}
+    {#if passage}
+      <div>
+        <button class="btn" onclick={() => about('explain')}>Explain</button>
+        <button class="btn" onclick={() => about('translate')}>Translate</button>
+        <button class="btn" onclick={() => about('ask')}>Ask cho</button>
+      </div>
+    {/if}
     <div>
-      <button class="btn" onclick={() => about('explain')}>Explain</button>
-      <button class="btn" onclick={() => about('translate')}>Translate</button>
-      <button class="btn" onclick={() => about('ask')}>Ask cho</button>
-    </div>
-    <div>
-      <button class="btn mute" onclick={() => copy(h.text)}>Copy</button>
+      {#if passage}<button class="btn mute" onclick={() => copy(h.text)}>Copy</button>{/if}
       {#if h.color === BARE}<button class="btn mute" onclick={() => colour(h)}>Highlight</button>{/if}
-      <button class="btn mute" onclick={removeActive}>{h.color === BARE ? 'Remove comment' : 'Remove highlight'}</button>
+      <button class="btn mute" onclick={removeActive}>{onPage(h) ? 'Remove note' : h.color === BARE ? 'Remove comment' : 'Remove highlight'}</button>
     </div>
   </div>
 {/if}
@@ -778,7 +812,7 @@
   .page { flex: 1; position: relative; min-height: 0; }
   .host { position: absolute; inset: 0; }
   /* Original pages scroll, and would pass under the panda. */
-  .host.low { top: 28px; }
+  .host.low { top: 32px; }
   .host :global(iframe) { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
   .status { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
   /* Opaque, because a PDF that is zoomed in runs under the arrows. */
@@ -827,6 +861,8 @@
   kbd { font: 500 13px/18px var(--ui-font); color: var(--mute); }
   .mark { width: 316px; max-height: calc(100vh - 182px); padding: 12px; gap: 8px; }
   .mark > div { display: flex; flex: none; margin-left: -6px; }
+  /* In a small window the other buttons need the room. The key N still works. */
+  @media (max-width: 860px) { .write { display: none; } }
   .charm { position: fixed; z-index: 7; width: 58px; height: 58px; padding: 0; border: 0; border-radius: 50%; background: none; }
   .charm span { width: 100%; height: 100%; display: grid; place-items: center; border-radius: 50%; animation: pop 0.45s cubic-bezier(0.3, 0.9, 0.4, 1); }
   .charm.comment span { background: var(--tint); }

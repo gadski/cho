@@ -24,6 +24,8 @@ export class EpubView implements BookView {
   private pitch = 1;
   /** Left edge of the free margin inside the host, if there is one. */
   private margin: number | null = null;
+  /** Left edge of the text inside the host. */
+  private before = 0;
   /** The place the reader chose. Layout changes keep it, so resizing never drifts. */
   private anchor = 0;
   private load = 0;
@@ -88,6 +90,29 @@ export class EpubView implements BookView {
     return c?.section === at.section ? boxOf(c.map.range(at), this.host.getBoundingClientRect()) : null;
   }
 
+  pointerAt() {
+    return this.current?.pointer.place() ?? null;
+  }
+
+  textAt(y: number): Spot | null {
+    const c = this.current;
+    if (!c) return null;
+    const [from, to] = [this.startOf(this.page), this.startOf(this.page + 1)];
+    if (!c.map.text({ start: from, end: to }).trim()) return null;
+    const at = y - this.host.getBoundingClientRect().top;
+    // Offsets run down the page, so the first line that reaches this height can be found by bisection.
+    let [lo, hi] = [from, to - 1];
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      const box = c.map.rect(mid);
+      if (box && box.left < this.before + this.pitch - GAP && box.bottom < at) lo = mid + 1;
+      else hi = mid;
+    }
+    // Below the last line there is only the space after it.
+    const start = Math.max(from, Math.min(lo, to - 20));
+    return { section: c.section, start, end: Math.min(c.map.length, start + 60) };
+  }
+
   get room() {
     return this.host.clientHeight - BOTTOM;
   }
@@ -107,6 +132,9 @@ export class EpubView implements BookView {
     lines.forEach((line, i) => {
       if (i < lines.length - 1 || (next && next.left > line.left && next.left < right && next.top < line.bottom && next.bottom > line.top)) line.edge = right;
     });
+    // Only the first line can have other words before it.
+    const prior = c.map.range({ start: Math.max(0, at.start - 40), end: at.start });
+    if (prior && letterBoxes(prior).some((r) => r.left < lines[0].left && r.right > left && r.top < lines[0].middle && r.bottom > lines[0].middle)) lines[0].start = left;
     const first = c.map.rect(at.start);
     return { lines, begins: !!first && first.left >= left - 2 && first.left < right };
   }
@@ -180,6 +208,7 @@ export class EpubView implements BookView {
       layerAt: (node) => (node && flow.contains(node) ? layer : null),
       blockAt: (_, offset) => blockSpan(map, offset),
       origin: () => this.host.getBoundingClientRect(),
+      marginAt: (x) => (x < this.before ? 'left' : x > this.before + this.pitch - GAP ? 'right' : null),
       blank: () => this.events.select(null),
     });
     this.current = { section, frame, doc, win: frame.contentWindow!, flow, map, pointer };
@@ -244,6 +273,7 @@ ${this.style.theme === 'dark' ? '#cho-flow img.ink { filter: invert(.86) hue-rot
     if (!width || !height) return;
     const { left, column, margin } = placeColumn(width, SIZES[this.style.size].column);
     this.margin = margin ? left + column : null;
+    this.before = left;
     this.pitch = column + GAP;
     const page = height - LANE - BOTTOM;
     c.flow.parentElement!.style.cssText = `left:${left}px;top:${LANE}px;width:${column}px;height:${page}px;--page-height:${page}px`;
@@ -295,10 +325,11 @@ ${this.style.theme === 'dark' ? '#cho-flow img.ink { filter: invert(.86) hue-rot
     const c = this.current!;
     this.page = page;
     c.flow.style.transform = `translateX(${-page * this.pitch}px)`;
-    const margin = this.margin === null ? null : this.host.getBoundingClientRect().left + this.margin;
+    const { left } = this.host.getBoundingClientRect();
+    const margin = this.margin === null ? null : left + this.margin;
     this.events.place(
       {
-        section: c.section, start: this.startOf(page), end: this.startOf(page + 1), page: page + 1, pages: this.pages, margin, gutter: true,
+        section: c.section, start: this.startOf(page), end: this.startOf(page + 1), page: page + 1, pages: this.pages, margin, before: left + this.before, gutter: true,
         first: c.section === 0 && page === 0,
         last: c.section === this.book.sections.length - 1 && page === this.pages - 1,
       },

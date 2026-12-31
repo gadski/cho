@@ -17,8 +17,8 @@ export interface Step {
 }
 
 /** The size of the panda, and of the strip that is kept free of text and buttons. */
-export const WIDE = 50;
-export const TALL = 40;
+export const WIDE = 55;
+export const TALL = 44;
 /** Free space at the ends of the strip. */
 export const END = 16;
 
@@ -83,11 +83,11 @@ export const ACTS = {
       { pose: 'run', to: mid, ms: Math.abs(mid - x) / speed, fly: flutter(ahead(x), ahead(mid), random) },
       { pose: 'leap', to: clamp(mid + way * 26, width), ms: 750, fly: flutter(ahead(mid), ahead(clamp(mid + way * 26, width)), random) },
       { pose: 'run', to, ms: Math.max(400, Math.abs(to - mid - way * 26) / speed), fly: flutter(ahead(clamp(mid + way * 26, width)), ahead(to), random) },
-      { pose: 'watch', ms: 1800, fly: flutter(ahead(to), [middle, 19], random) },
+      { pose: 'watch', ms: 1800, fly: flutter(ahead(to), [middle, 22], random) },
       // It sits down on the nose.
-      { pose: 'nose', ms: 2200, fly: [[middle, 19], [middle, 19]] },
-      { pose: 'inhale', ms: 1700, fly: [[middle, 19], [middle, 18], [middle, 17]] },
-      { pose: 'sneeze', to: clamp(to - way * 26, width), ms: 700, fly: flutter([middle, 17], [middle + way * 70, 0], random) },
+      { pose: 'nose', ms: 2200, fly: [[middle, 22], [middle, 22]] },
+      { pose: 'inhale', ms: 1700, fly: [[middle, 22], [middle, 21], [middle, 20]] },
+      { pose: 'sneeze', to: clamp(to - way * 26, width), ms: 700, fly: flutter([middle, 20], [middle + way * 70, 0], random) },
       ...TUMBLE,
     ];
   },

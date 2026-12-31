@@ -119,7 +119,7 @@
 </div>
 
 <style>
-  .strip { position: fixed; left: 0; top: 44px; height: 40px; z-index: 7; pointer-events: none; }
+  .strip { position: fixed; left: 0; top: 44px; height: 44px; z-index: 7; pointer-events: none; }
   button { position: absolute; left: 0; top: 0; padding: 0; border: 0; border-radius: 10px; background: none; pointer-events: auto; }
   span { position: absolute; left: -7px; top: -6px; }
 </style>

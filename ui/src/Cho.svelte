@@ -1,6 +1,6 @@
 <script lang="ts">
   // The whole panda, for the strip above the text. It takes its colours from the theme, as the head does.
-  import PandaHead, { type Eyes } from './PandaHead.svelte';
+  import PandaHead, { type Eyes, type Mouth } from './PandaHead.svelte';
   import { TALL, WIDE, type Pose } from './lib/roam';
 
   let { pose, way = 1, ms = 1000, still = false, size = WIDE }: {
@@ -18,85 +18,97 @@
   };
   const eyes = $derived(EYES[pose] ?? 'open');
   const onFours = $derived(pose === 'walk' || pose === 'run' || pose === 'leap');
-  const mouth = $derived(pose === 'inhale' || pose === 'sneeze' || pose === 'leap' ? 'wide' : 'smile');
+  const MOUTH: Partial<Record<Pose, Mouth>> = {
+    inhale: 'wide', sneeze: 'wide', leap: 'wide', nap: 'calm', curl: 'calm', nose: 'calm', bamboo: 'calm', ramen: 'calm', drink: 'calm', watch: 'wide',
+  };
+  const mouth = $derived(MOUTH[pose] ?? 'smile');
+  /** Its paws are busy with food. */
+  const holds = $derived(pose === 'bamboo' || pose === 'ramen' || pose === 'drink');
 </script>
 
 <svg class={[pose, still && 'still']} style:--ms="{ms}ms" style:--way={way} aria-hidden="true" width={size} height={(size * TALL) / WIDE} viewBox="0 0 60 48">
+  <ellipse class="ground" cx="30" cy="46.300" rx="17" ry="1.700" />
   {#if onFours}
     <g transform={way < 0 ? 'translate(60 0) scale(-1 1)' : undefined}>
       <g class="jump">
-        <g class="dark far"><rect class="leg b" x="15" y="33" width="7.5" height="13" rx="3.7" /><rect class="leg a" x="33" y="33" width="7.5" height="13" rx="3.7" /></g>
+        <g class="fur line far"><rect class="leg b" x="12.500" y="35" width="8.500" height="11" rx="4.200" /><rect class="leg a" x="31" y="35" width="8.500" height="11" rx="4.200" /></g>
         <g class="trunk">
-          <circle class="white line" cx="5.500" cy="27" r="3.200" />
-          <path class="white line" d="M22 17.500c10 0 18 4 18 11.500s-7 11.500-18 11.500S4.500 37 4.500 29.500 12 17.500 22 17.500Z" />
-          <path class="dark" d="M29 18c7 1.200 11.500 4.500 11.500 10.500 0 6.500-4 10-10.500 11.200-2.500-6-3-15-1-21.700Z" />
+          <circle class="white line" cx="6.500" cy="26.500" r="3.300" />
+          <path class="white" d="M22 17C33 17 39.500 22 39.500 30S33 41 22 41 5.500 38 5.500 30 11 17 22 17Z" />
+          <path class="shade" d="M5.700 32C6.500 38.500 12.500 41 22 41c5 0 9-1 12-2.800-9 .800-21-.200-28.300-6.200Z" />
+          <path class="fur" d="M27.500 17.500C35 19 39.500 23 39.500 30c0 5.500-3 9-8.500 10.400C26.500 34 25.500 24.500 27.500 17.500Z" />
+          <path class="outline" d="M22 17C33 17 39.500 22 39.500 30S33 41 22 41 5.500 38 5.500 30 11 17 22 17Z" />
         </g>
-        <g class="dark"><rect class="leg a" x="8" y="33" width="7.5" height="13" rx="3.7" /><rect class="leg b" x="28" y="33" width="7.5" height="13" rx="3.7" /></g>
-        <g class="nod"><g transform="translate(30.500 5) scale(.58)"><g class="turned"><PandaHead {eyes} {mouth} /></g></g></g>
+        <g class="fur line"><rect class="leg a" x="6.500" y="35" width="8.500" height="11" rx="4.200" /><rect class="leg b" x="25" y="35" width="8.500" height="11" rx="4.200" /></g>
+        <g class="nod"><g transform="translate(25.500 1.500) scale(.7)"><g class="turned"><PandaHead {eyes} {mouth} /></g></g></g>
       </g>
     </g>
   {:else}
     <g class="body">
       <g class="trunk">
-        <ellipse class="white line" cx="30" cy="34.500" rx="14.500" ry="11.500" />
-        <path class="dark" d="M16.500 31c2-6 7-9 13.500-9s11.500 3 13.500 9c-3.500-2.600-8-3.600-13.500-3.600s-10 1-13.500 3.600Z" />
+        <path class="white" d="M30 25C38 25 42.500 31 42.500 37.500 42.500 43.500 38 46 30 46S17.500 43.500 17.500 37.500C17.500 31 22 25 30 25Z" />
+        <path class="shade" d="M42.500 37.500C42.500 43.500 38 46 30 46c-4 0-7-.600-9.200-1.900C32 45 40 42.500 42.500 37.500Z" />
+        <path class="fur" d="M30 25c7 0 11 4.200 12.200 9.500C38 32.800 34 32.200 30 32.200s-8 .600-12.200 2.300C19 29.200 23 25 30 25Z" />
+        <path class="outline" d="M30 25C38 25 42.500 31 42.500 37.500 42.500 43.500 38 46 30 46S17.500 43.500 17.500 37.500C17.500 31 22 25 30 25Z" />
       </g>
-      <g class="dark"><g class="foot l"><ellipse cx="20.500" cy="42.300" rx="5" ry="4.400" /><circle class="pad" cx="20.500" cy="42.600" r="1.900" /></g>
-        <g class="foot r"><ellipse cx="39.500" cy="42.300" rx="5" ry="4.400" /><circle class="pad" cx="39.500" cy="42.600" r="1.900" /></g></g>
-      {#if pose !== 'ramen' && pose !== 'drink' && pose !== 'bamboo'}
-        <g class="dark"><rect class="arm l" x="14.500" y="28" width="7" height="12" rx="3.500" transform="rotate(14 18 28)" /><rect class="arm r" x="38.500" y="28" width="7" height="12" rx="3.500" transform="rotate(-14 42 28)" /></g>
+      {#if !holds}
+        <g class="fur line"><rect class="arm l" x="14.500" y="28.500" width="7.600" height="11.500" rx="3.800" transform="rotate(12 18 29)" /><rect class="arm r" x="37.900" y="28.500" width="7.600" height="11.500" rx="3.800" transform="rotate(-12 42 29)" /></g>
       {/if}
-      <g class="nod"><g transform="translate(15.600 .600) scale(.6)"><PandaHead {eyes} {mouth} /></g></g>
+      <g class="foot l"><ellipse class="fur line" cx="19" cy="41.800" rx="5.400" ry="4.500" /><ellipse class="pad" cx="17.700" cy="42" rx="2.500" ry="2.700" /></g>
+      <g class="foot r"><ellipse class="fur line" cx="41" cy="41.800" rx="5.400" ry="4.500" /><ellipse class="pad" cx="42.300" cy="42" rx="2.500" ry="2.700" /></g>
+      <g class="nod"><g transform="translate(12 -.800) scale(.75)"><PandaHead {eyes} {mouth} /></g></g>
       {#if pose === 'bamboo'}
+        <rect class="fur line arm l" x="15" y="28.500" width="7.600" height="11" rx="3.800" transform="rotate(-14 19 29)" />
         <g class="cane">
-          <path class="stem" d="M29 22L52 15.500" /><path class="joint" d="M37 17.900l1 3.500M45 15.700l1 3.500" />
-          <path class="leaf" d="M47 16.500c0-5 2.500-7.500 7-8.500.300 4.500-2 7.800-7 8.500ZM48 17c4-1.500 7-.500 9.500 2.500-4 1.500-7 .700-9.500-2.500Z" />
+          <path class="edge" d="M29.500 25.500L52 17.500" /><path class="leaf" d="M47.500 18.500c-.500-5.500 2-8.500 7-9.500.300 5-2 8.500-7 9.500ZM48.500 19c4.500-2 7.700-1 10.200 2.400-4.300 1.800-7.600 1-10.200-2.400Z" />
+          <path class="stem" d="M29.500 25.500L52 17.500" /><path class="joint" d="M37 21.300l1 3M44.500 18.700l1 3" />
         </g>
-        <g class="dark"><rect class="hold" x="35" y="18" width="7" height="13" rx="3.500" transform="rotate(12 38 30)" /><rect class="arm l" x="17" y="27" width="7" height="11" rx="3.500" transform="rotate(-20 20 28)" /></g>
-      {:else if pose === 'ramen' || pose === 'drink'}
+        <rect class="fur line hold" x="37" y="20.500" width="7.600" height="13" rx="3.800" transform="rotate(8 41 32)" />
+      {:else if holds}
         {#if pose === 'ramen'}
-          <g class="slurp"><path class="noodle" d="M27.500 21.500c-1 4 1 7 0 13M30 21.500c1 4-1 8 0 13M32.500 21.500c-1 5 1 8 0 13" /></g>
+          <g class="slurp"><path class="noodle" d="M27.800 25c-1 3 1 5.500 0 9.500M30 25c1 3-1 6 0 9.500M32.200 25c-1 3.500 1 6 0 9.500" /></g>
         {/if}
         <g class="bowl">
-          <path class="steam" d="M24 28c-1.500-2 1.500-3 0-5M37 28c-1.500-2 1.500-3 0-5" />
-          <path class="dish" d="M19 33h22c0 6-4 10.500-8 11.500h-6C23 43.500 19 39 19 33Z" /><path class="rim" d="M20.500 36.500q9.500 3 19 0" />
-          <ellipse class="soup" cx="30" cy="33" rx="11" ry="2.200" />
-          <g class="dark"><rect x="15.500" y="33" width="6.500" height="8" rx="3.200" />{#if pose === 'drink'}<rect x="38" y="33" width="6.500" height="8" rx="3.200" />{/if}</g>
+          <path class="dish line" d="M19 34.500h22c0 6-3.800 10-7.500 11h-7C22.800 44.500 19 40.500 19 34.500Z" /><path class="rim" d="M20.600 38.300q9.400 3 18.800 0" />
+          <ellipse class="soup line" cx="30" cy="34.500" rx="11" ry="2.100" />
+          <g class="fur line"><rect x="15" y="33.500" width="7" height="8" rx="3.500" />{#if pose === 'drink'}<rect x="38" y="33.500" width="7" height="8" rx="3.500" />{/if}</g>
         </g>
         {#if pose === 'ramen'}
-          <g class="sticks"><path d="M44 31L27 25.500M45 29L28 23" /><rect class="dark" x="40" y="27" width="7" height="10" rx="3.500" /></g>
+          <g class="sticks"><path d="M44 33.500L27 28M45 31L28 25.800" /><rect class="fur line" x="40" y="29" width="7.400" height="10.500" rx="3.700" /></g>
         {/if}
-      {:else if pose === 'nap'}<circle class="bubble" cx="35" cy="22" r="4" />
-      {:else if pose === 'dizzy'}<g class="stars"><circle cx="18" cy="3" r="1.500" /><circle cx="30" cy="0" r="1.500" /><circle cx="42" cy="3" r="1.500" /></g>
+      {:else if pose === 'nap'}<circle class="bubble" cx="36" cy="23.500" r="4.200" />
+      {:else if pose === 'dizzy'}<g class="stars">{#each [[16, 2.500], [30, -1.500], [44, 2.500]] as [cx, cy] (cx)}<path transform="translate({cx} {cy})" d="M0-2.400L.700-.700 2.400 0 .700.700 0 2.400-.700.700-2.400 0-.700-.700Z" />{/each}</g>
       {/if}
     </g>
-    {#if pose === 'sneeze'}<g class="puff" transform={way > 0 ? 'translate(60 0) scale(-1 1)' : undefined}><path d="M46 18l6-3M47 22h7M46 26l6 3" /></g>{/if}
+    {#if pose === 'sneeze'}<g class="puff" transform={way > 0 ? 'translate(60 0) scale(-1 1)' : undefined}><path d="M49 19l6-3M50 24h7M49 29l6 3" /></g>{/if}
   {/if}
 </svg>
 
 <style>
   svg { display: block; overflow: visible; flex: none; }
-  .dark { fill: var(--panda-dark); }
+  .ground { fill: #000; opacity: 0.13; }
+  .fur { fill: var(--panda-fur); }
   .white { fill: var(--panda-face); }
-  .line { stroke: var(--panda-dark); stroke-width: 1; }
-  .pad { fill: var(--panda-face); opacity: 0.55; }
-  .far { opacity: 0.8; }
+  .shade { fill: var(--panda-shade); }
+  .line, .outline { stroke: var(--panda-dark); stroke-width: 1.3; stroke-linejoin: round; }
+  .outline { fill: none; }
+  .pad { fill: var(--panda-face); }
+  .edge { stroke: var(--panda-dark); stroke-width: 5.6; stroke-linecap: round; }
   .stem { stroke: var(--panda-leaf); stroke-width: 3; stroke-linecap: round; }
-  .joint { stroke: var(--panda-face); stroke-width: 0.8; }
-  .leaf { fill: var(--panda-leaf); }
-  .noodle { fill: none; stroke: #E9B949; stroke-width: 1.5; stroke-linecap: round; }
-  .soup { fill: #E9B949; }
-  .dish { fill: #C8453B; }
-  .rim { fill: none; stroke: #FFF; stroke-width: 1.2; }
-  .steam { fill: none; stroke: var(--mute); stroke-width: 1; stroke-linecap: round; opacity: 0; }
-  .sticks path { stroke: #A9743F; stroke-width: 1.300; stroke-linecap: round; }
-  .bubble { fill: color-mix(in srgb, var(--panda-face) 65%, transparent); stroke: var(--panda-dark); stroke-width: 0.9; }
-  .stars { fill: #E9B949; }
-  .puff { fill: none; stroke: var(--mute); stroke-width: 1.200; stroke-linecap: round; }
-  .turned :global(.face) { transform: translate(3.4px, 1px); }
+  .joint { stroke: var(--panda-dark); stroke-width: 0.9; }
+  .leaf { fill: var(--panda-leaf); stroke: var(--panda-dark); stroke-width: 1.1; stroke-linejoin: round; }
+  .noodle { fill: none; stroke: #F2BE45; stroke-width: 1.5; stroke-linecap: round; }
+  .soup { fill: #F2BE45; }
+  .dish { fill: #E0483E; }
+  .rim { fill: none; stroke: #FFF; stroke-width: 1.4; }
+  .sticks path { stroke: #B57B42; stroke-width: 1.5; stroke-linecap: round; }
+  .bubble { fill: color-mix(in srgb, var(--panda-face) 65%, transparent); stroke: var(--panda-dark); stroke-width: 1; }
+  .stars { fill: #F2BE45; }
+  .puff { fill: none; stroke: var(--mute); stroke-width: 1.4; stroke-linecap: round; }
+  .turned :global(.face) { transform: translate(3.6px, 0.8px); }
 
   .body, .jump { transform-origin: 30px 46px; }
-  .nod { transform-origin: 30px 26px; }
+  .nod { transform-origin: 30px 29px; }
   .trunk { transform-origin: 30px 46px; }
 
   /* Four legs, each pair out of step with the other. */
@@ -138,18 +150,15 @@
   @keyframes kick { 0%, 100% { transform: none; } 50% { transform: rotate(14deg) translateY(-1px); } }
 
   /* Three slurps, then the rest straight from the bowl. */
-  .slurp { transform-origin: 30px 21.5px; animation: slurp 3s ease-in infinite; }
-  .sticks { transform-origin: 46px 34px; animation: sticks 3s ease-in-out infinite; }
+  .slurp { transform-origin: 30px 25px; animation: slurp 3s ease-in infinite; }
+  .sticks { transform-origin: 46px 36px; animation: sticks 3s ease-in-out infinite; }
   .ramen .nod { animation: lean 3s ease-in-out infinite; }
-  .steam { animation: steam 2.4s ease-out infinite; }
-  @keyframes slurp { 0%, 12% { transform: translateY(12px) scaleY(0.05); } 30%, 38% { transform: none; } 66%, 100% { transform: scaleY(0.02); } }
+  @keyframes slurp { 0%, 12% { transform: translateY(9.5px) scaleY(0.05); } 30%, 38% { transform: none; } 66%, 100% { transform: scaleY(0.02); } }
   @keyframes sticks { 0%, 12%, 80%, 100% { transform: rotate(-16deg); } 30%, 60% { transform: none; } }
   @keyframes lean { 0%, 12%, 100% { transform: none; } 30%, 60% { transform: translateY(1.4px); } 36%, 48% { transform: translateY(1.8px) scale(1.05, 0.98); } 42%, 54% { transform: translateY(1.200px) scale(1.01, 1); } 78% { transform: scale(1.06, 0.97); } }
-  @keyframes steam { 0% { opacity: 0; transform: translateY(2px); } 40% { opacity: 0.8; } 100% { opacity: 0; transform: translateY(-5px); } }
-  .drink .bowl { transform-origin: 30px 33px; animation: drink var(--ms) ease-in-out; }
-  .drink .steam { display: none; }
+  .drink .bowl { transform-origin: 30px 35px; animation: drink var(--ms) ease-in-out; }
   .drink .nod { animation: tilt var(--ms) ease-in-out; }
-  @keyframes drink { 0%, 100% { transform: none; } 22%, 76% { transform: translateY(-13px) scaleY(0.92) rotate(-7deg); } 48% { transform: translateY(-14px) scaleY(0.92) rotate(5deg); } }
+  @keyframes drink { 0%, 100% { transform: none; } 22%, 76% { transform: translateY(-11px) scaleY(0.92) rotate(-7deg); } 48% { transform: translateY(-12px) scaleY(0.92) rotate(5deg); } }
   @keyframes tilt { 0%, 100% { transform: none; } 22%, 76% { transform: translateY(-1.500px) scaleY(0.96); } }
   /* Full. It pats its belly. */
   .full .trunk { animation: puffed 1.7s ease-in-out infinite; }
@@ -160,12 +169,12 @@
   @keyframes pat-r { 0%, 100% { transform: rotate(32deg); } 50% { transform: rotate(56deg); } }
 
   /* Makes itself round, rolls, and lies there with its feet in the air. */
-  :is(.curl, .roll, .sneeze) .nod { transform: translateY(6px); }
+  :is(.curl, .roll, .sneeze) .nod { transform: translateY(4px); }
   :is(.curl, .roll) .foot { transform: translateY(-3px); }
   .curl .body { animation: tuck var(--ms) ease-in-out; }
-  .roll .body { transform-origin: 30px 28px; transform-box: view-box; animation: roll var(--ms) cubic-bezier(0.35, 0.05, 0.6, 1); }
+  .roll .body { transform-origin: 30px 25px; transform-box: view-box; animation: roll var(--ms) cubic-bezier(0.35, 0.05, 0.6, 1); }
   @keyframes tuck { 0% { transform: translateY(-3px); } 40%, 70% { transform: scale(1.06, 0.9); } 100% { transform: rotate(calc(var(--way) * 12deg)); } }
-  @keyframes roll { from { transform: none; } to { transform: rotate(calc(var(--way) * var(--turns, 1) * 360deg)); } }
+  @keyframes roll { from { transform: rotate(0deg) scale(0.9); } to { transform: rotate(calc(var(--way) * var(--turns, 1) * 360deg)) scale(0.9); } }
   .back .body { transform-origin: 30px 24px; animation: rock var(--ms) ease-in-out both; }
   .back .foot { animation: pedal 0.5s ease-in-out infinite; }
   .back .foot.r { animation-delay: -0.25s; }
@@ -177,7 +186,7 @@
   @keyframes orbit { 0%, 100% { transform: translateX(-5px); } 50% { transform: translateX(5px) translateY(1.500px); } }
 
   .nap .nod { animation: breathe 3.5s ease-in-out infinite; }
-  .bubble { transform-origin: 31px 20px; animation: bubble 3.5s ease-in-out infinite; }
+  .bubble { transform-origin: 31.5px 21.5px; animation: bubble 3.5s ease-in-out infinite; }
   @keyframes breathe { 0%, 100% { transform: translateY(2.400px) rotate(5deg); } 50% { transform: translateY(1.200px) rotate(4deg); } }
   @keyframes bubble { 0%, 100% { transform: scale(0.25); } 50% { transform: scale(1.1); } }
 
@@ -193,5 +202,5 @@
 
   .still, .still :global(*) { animation: none !important; }
   .still.nap .nod { transform: translateY(2px) rotate(5deg); }
-  .still .bubble { display: none; }
+  .still .bubble { transform: scale(0.8); }
 </style>

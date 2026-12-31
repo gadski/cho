@@ -25,7 +25,7 @@ You can switch its comments off in the settings.
 
 ## What it does
 
-**Reading.** EPUB and PDF, with contents, search, highlights and notes. A PDF can be read as a book or as its original pages. If some pages may look wrong as a book, often because of a table, cho offers to have Claude check them. There are three text sizes and three themes: day, sepia and night. You can also comment on a sentence without highlighting it, and ask cho what it thinks of your comment. Your notes appear in the margin as if written in pencil, with a wavy line under the sentence and an arrow to it. Click one to change it. In a narrow window only the line is shown, and a click on the sentence opens the note. You can save your highlights and comments as a Markdown file.
+**Reading.** EPUB and PDF, with contents, search, highlights and notes. A PDF can be read as a book or as its original pages. If some pages may look wrong as a book, often because of a table, cho offers to have Claude check them. There are three text sizes and three themes: day, sepia and night. You can also comment on a sentence without highlighting it, and ask cho what it thinks of your comment. Your notes appear in the margins, on the side nearer to the sentence, as if written in pencil, with a wavy line under the sentence and an arrow to it. Click one to change it. To write on the page itself, about no sentence, double-click an empty margin. In a narrow window only the line is shown, or a star for a note on the page, and a click opens the note. You can save your highlights and comments as a Markdown file.
 
 ![Notes in the margin, written in pencil](docs/images/notes.png)
 
@@ -144,6 +144,7 @@ cho keeps the key in the Keychain of your Mac. **Remove key** deletes it from th
 | <kbd>→</kbd> or <kbd>Space</kbd>, <kbd>←</kbd> | Next page, previous page |
 | <kbd>H</kbd> | Highlight the sentence, or remove its highlight |
 | <kbd>M</kbd> | Comment on the sentence without highlighting it |
+| <kbd>N</kbd> | Write on the page, beside the pointer or at the top of the margin |
 | <kbd>E</kbd>, <kbd>T</kbd>, <kbd>A</kbd> | Explain, translate, ask |
 | <kbd>R</kbd> | Read the selection aloud, or stop |
 | <kbd>D</kbd> | Discuss the book |

@@ -27,7 +27,7 @@
     const book = current;
     void (async () => {
       const left = book ? await api.chapterLeft(book.id) : null;
-      const all = await api.highlights();
+      const all = (await api.highlights()).filter((h) => h.text);
       if (book !== current) return;
       place = left;
       // A different one each visit, from the current book if it has any.

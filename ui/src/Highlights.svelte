@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, BARE, saveText, type Highlight } from './lib/api';
+  import { api, BARE, onPage, saveText, type Highlight } from './lib/api';
   import { deleteWithUndo } from './lib/actions';
   import { toast } from './lib/toast.svelte';
   import Icon from './Icon.svelte';
@@ -58,14 +58,14 @@
     <div class="scroll">
       {#each shown as h (h.id)}
         <article>
-          <p class="text"><span class={h.color === BARE ? 'commented' : 'marked'}>{h.text}</span></p>
+          {#if !onPage(h)}<p class="text"><span class={h.color === BARE ? 'commented' : 'marked'}>{h.text}</span></p>{/if}
           {#if editing === h.id}
             <Note highlight={h} focus done={async () => { editing = null; await refresh(); }} />
           {:else if h.note}
-            <p class="own hand">{h.note}</p>
+            <p class="own">{h.note}</p>
           {/if}
           <div class="foot mute">
-            <span>{h.bookTitle}{h.chapter ? `, ${h.chapter}` : ''}</span>
+            <span>{onPage(h) ? 'On the page, ' : ''}{h.bookTitle}{h.chapter ? `, ${h.chapter}` : ''}</span>
             <button class="btn" onclick={() => (editing = h.id)}>{h.note ? 'Edit note' : 'Add note'}</button>
             <button class="btn" onclick={() => deleteWithUndo(h, () => refresh())}>Delete</button>
             <button class="btn" onclick={() => open(h)}>Open in book</button>

@@ -2,7 +2,7 @@
 //
 // One click selects the sentence, a double click the word, and a drag exactly what it covers.
 import { joinLines, sentences, type Span, type TextMap } from './anchors';
-import type { Highlight } from './api';
+import { onPage, type Highlight, type Side } from './api';
 import { boxOf, type Box, type Layer, type ViewEvents } from './view';
 
 interface Options {
@@ -18,6 +18,8 @@ interface Options {
   origin: () => { x: number; y: number };
   /** Lines only show where the printed page ended, as in a PDF, so copied text leaves them out. */
   oneLine?: boolean;
+  /** The margin at a place in the window of the document. Null over the text. */
+  marginAt: (x: number) => Side | null;
   /** A click that hit neither text, a highlight nor a link. */
   blank: (x: number, y: number) => void;
 }
@@ -46,6 +48,12 @@ export class Pointer {
       if (!this.shown && !o.doc.getSelection()?.isCollapsed) this.report();
     }));
     on('keyup', (e) => e.shiftKey && !(e.target as Element).matches?.('input, textarea') && this.report());
+    // Browsers answer a double click beside the text by selecting the nearest word.
+    on('mousedown', (e) => e.detail > 1 && this.margin(e) && e.preventDefault());
+    on('dblclick', (e) => {
+      const side = this.margin(e);
+      if (side) o.events.margin(side, e.clientY + o.origin().y);
+    });
     on('dragstart', (e) => e.preventDefault());
     on('copy', (e) => {
       const text = joinLines(o.doc.getSelection()?.toString() ?? '');
@@ -62,6 +70,16 @@ export class Pointer {
   /** Notes lie over the page but take their own clicks. */
   private inBook = (target: EventTarget | null) =>
     this.o.root.contains(target as Node | null) && !(target as Element).closest?.('.sheet');
+
+  private margin(e: MouseEvent): Side | null {
+    return this.inBook(e.target) && !this.offsetAt(e.clientX, e.clientY) ? this.o.marginAt(e.clientX) : null;
+  }
+
+  /** The pointer in the window, once it has moved over the book. */
+  place() {
+    const { x, y } = this.o.origin();
+    return this.at && { x: this.at.x + x, y: this.at.y + y };
+  }
 
   private click(e: MouseEvent) {
     const target = e.target as Element;
@@ -116,7 +134,7 @@ export class Pointer {
   private hit({ map, section }: Layer, x: number, y: number) {
     const inside = (r: DOMRect) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
     return this.o.highlights().filter(
-      (h) => h.section === section && [...(map.range(h)?.getClientRects() ?? [])].some(inside),
+      (h) => h.section === section && !onPage(h) && [...(map.range(h)?.getClientRects() ?? [])].some(inside),
     ).at(-1);
   }
 
