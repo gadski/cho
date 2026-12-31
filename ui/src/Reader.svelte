@@ -22,7 +22,7 @@
   import Note from './Note.svelte';
   import Pencil from './Pencil.svelte';
 
-  let { id, at, style, chosen, setStyle, library, allHighlights, vocabulary }: {
+  let { id, at, style, chosen, setStyle, library, allHighlights, vocabulary, memories }: {
     id: string;
     at?: { pos: Pos; mark?: Span };
     /** What is on screen; `chosen` still says "system" when the theme follows macOS. */
@@ -32,6 +32,7 @@
     library: () => void;
     allHighlights: (reading: Book) => void;
     vocabulary: (reading: Book) => void;
+    memories: (reading: Book) => void;
   } = $props();
 
   let host: HTMLElement;
@@ -69,6 +70,7 @@
   /** The chat panel shows the settings. */
   let options = $state(false);
   setContext('vocabulary', () => vocabulary(open!.book));
+  setContext('memories', () => memories(open!.book));
   setContext('connect', () => {
     card = null;
     chat = options = true;

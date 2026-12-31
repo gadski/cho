@@ -120,6 +120,7 @@ as `POST /api/assist/<method>`. The interface side starts in `ui/src/lib/assist.
 | `reading.rs` | What the reader has seen, and search in the rest. |
 | `chat.rs` | The conversation about a book, and answers from further ahead. |
 | `chapters.rs` | Main points, quiz and the charm's comments, prepared once 10% of a chapter is read. |
+| `memory.rs` | What cho remembers about the reader and from each book, if the reader wants it. |
 | `words.rs` | The vocabulary: which translations are words, their sentences, and the files for Anki and spreadsheets. |
 | `dictionary.rs` | What the dictionaries of the Mac say about a word, and the language of a word. |
 | `repair.rs` | Checks of doubtful PDF pages. |
@@ -139,6 +140,12 @@ Rules that are easy to break:
 - `words` is made on first use, together with the words among older answers. `user_version` stays 1, so an older cho still opens the file.
 - `sentences` in `text.rs` finds the same sentence as `sentences` in `anchors.ts`. Change them together.
 - The Anki file names each note by the id of its word. Never change how that id is made, or a second import doubles every card.
+- **Memory is off by default** (`Settings::memory`). While it is off, nothing is looked at and nothing is told.
+  With it on, `follow` looks at a book when the reader is in another chapter, and `open` looks at the other books once more.
+  Only lines that were not seen before are sent (`memory_books.seen` holds their marks), so a deleted memory does not come back from old notes.
+  Answers from further ahead are never looked at.
+- A change by the reader must go through `reader_changes_memory`. It stops what is under way from being kept, and ends the conversations
+  that were told the old memories. Comments already prepared for a chapter stay as they are.
 - A book without contents gets questions but no main points or quiz, because its parts are cut at arbitrary places.
 - A PDF scrolls, so its chapter end does not take over the page. The footer offers it once the next chapter begins.
 - The charm speaks at most twice a chapter, once if its comments go unopened (`chapters.rs`, `ui/src/lib/charm.ts`).

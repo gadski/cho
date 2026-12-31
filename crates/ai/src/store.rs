@@ -95,6 +95,42 @@ CREATE TABLE words (
 );
 ";
 
+/// Made when the file is opened. `user_version` stays 1 for the same reason.
+const MEMORY: &str = "
+CREATE TABLE IF NOT EXISTS memories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,   -- never used twice, because Claude refers to it
+    book TEXT,                      -- empty for what is true of the reader in every book
+    text TEXT NOT NULL,
+    own INTEGER NOT NULL DEFAULT 0, -- the reader wrote it, so cho does not change it
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS memory_books (   -- books that were looked at
+    book TEXT PRIMARY KEY,
+    chapter TEXT,                   -- hash of the chapter the reader was in
+    seen TEXT NOT NULL DEFAULT '[]',        -- JSON: marks of the notes and messages that were looked at
+    looked_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS memory_told (    -- which memories the conversation of a book has, as a hash
+    book TEXT PRIMARY KEY,
+    told TEXT NOT NULL
+);
+";
+
+/// One sentence that cho remembers.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Memory {
+    pub id: i64,
+    pub text: String,
+    pub own: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Change {
+    Add { about_book: bool, text: String },
+    Replace(i64, String),
+    Remove(i64),
+}
+
 /// A translated word or short phrase, in the sentence where the reader met it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Word {
@@ -172,6 +208,9 @@ impl Store {
             1 => {}
             _ => anyhow::bail!("The assistant's data was made by a newer version of cho"),
         }
+        // Forgotten memories must not stay readable in the file.
+        db.pragma_update(None, "secure_delete", true)?;
+        db.execute_batch(MEMORY)?;
         Ok(Store(Mutex::new(db)))
     }
 
@@ -421,6 +460,122 @@ impl Store {
             }
         }
         Ok(tx.commit()?)
+    }
+
+    // ---- Memories ----------------------------------------------------------------------
+
+    /// About one book, or about the reader.
+    pub fn memories(&self, book: Option<&str>) -> Result<Vec<Memory>> {
+        let db = lock(&self.0);
+        let mut q = db.prepare("SELECT id, text, own FROM memories WHERE book IS ?1 ORDER BY id")?;
+        let rows = q.query_map([book], |r| Ok(Memory { id: r.get(0)?, text: r.get(1)?, own: r.get(2)? }))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The books that were looked at, the last one first.
+    pub fn memory_books(&self) -> Result<Vec<String>> {
+        let db = lock(&self.0);
+        let mut q = db.prepare("SELECT book FROM memory_books ORDER BY looked_at DESC, book")?;
+        let rows = q.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn memory_chapter(&self, book: &str) -> Result<Option<String>> {
+        let row = lock(&self.0).query_row("SELECT chapter FROM memory_books WHERE book = ?1", [book], |r| r.get(0)).optional()?;
+        Ok(row.flatten())
+    }
+
+    pub fn memory_seen(&self, book: &str) -> Result<HashSet<String>> {
+        let row: Option<String> = lock(&self.0).query_row("SELECT seen FROM memory_books WHERE book = ?1", [book], |r| r.get(0)).optional()?;
+        Ok(row.map_or(Ok(HashSet::new()), |json| serde_json::from_str(&json))?)
+    }
+
+    /// Makes the changes and notes what was looked at for them. `marks` are added to the earlier ones.
+    pub fn change_memories(&self, book: &str, chapter: Option<&str>, marks: &[String], changes: &[Change]) -> Result<()> {
+        let mut seen = self.memory_seen(book)?;
+        let more = marks.iter().fold(false, |more, m| seen.insert(m.clone()) || more);
+        let mut db = lock(&self.0);
+        let tx = db.transaction()?;
+        // Only a book with something new moves to the front.
+        tx.execute(
+            "INSERT INTO memory_books (book, chapter, seen, looked_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT DO UPDATE SET chapter = COALESCE(?2, chapter), seen = ?3, looked_at = CASE WHEN ?5 THEN ?4 ELSE looked_at END",
+            params![book, chapter, serde_json::to_string(&seen)?, now(), more],
+        )?;
+        for change in changes {
+            match change {
+                Change::Add { about_book, text } => {
+                    tx.execute("INSERT INTO memories (book, text, created_at) VALUES (?1, ?2, ?3)", params![about_book.then_some(book), text, now()])?
+                }
+                Change::Replace(id, text) => tx.execute("UPDATE memories SET text = ?2 WHERE id = ?1", params![id, text])?,
+                Change::Remove(id) => tx.execute("DELETE FROM memories WHERE id = ?1", [id])?,
+            };
+        }
+        Ok(tx.commit()?)
+    }
+
+    pub fn edit_memory(&self, id: i64, text: &str) -> Result<()> {
+        match text {
+            "" => lock(&self.0).execute("DELETE FROM memories WHERE id = ?1", [id])?,
+            _ => lock(&self.0).execute("UPDATE memories SET text = ?2, own = 1 WHERE id = ?1", params![id, text])?,
+        };
+        Ok(())
+    }
+
+    pub fn clear_memories(&self) -> Result<()> {
+        lock(&self.0).execute("DELETE FROM memories", [])?;
+        Ok(())
+    }
+
+    pub fn told(&self, book: &str) -> Result<String> {
+        Ok(lock(&self.0).query_row("SELECT told FROM memory_told WHERE book = ?1", [book], |r| r.get(0)).optional()?.unwrap_or_default())
+    }
+
+    pub fn set_told(&self, book: &str, told: &str) -> Result<()> {
+        let db = lock(&self.0);
+        match told {
+            "" => db.execute("DELETE FROM memory_told WHERE book = ?1", [book])?,
+            _ => db.execute("INSERT OR REPLACE INTO memory_told VALUES (?1, ?2)", [book, told])?,
+        };
+        Ok(())
+    }
+
+    /// The books whose conversation was told memories.
+    pub fn told_memories(&self) -> Result<Vec<String>> {
+        let db = lock(&self.0);
+        let mut q = db.prepare("SELECT book FROM memory_told")?;
+        let rows = q.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Main points that the reader wrote, changed or added as their view.
+    pub fn changed_points(&self, book: &str) -> Result<Vec<String>> {
+        let db = lock(&self.0);
+        let mut q = db.prepare(
+            "SELECT p.value ->> 'text' FROM chapters, json_each(chapters.points) p
+             WHERE book = ?1 AND p.value ->> 'basis' IN ('reader_view', 'edited') ORDER BY created_at, p.key",
+        )?;
+        let rows = q.query_map([book], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Question, answer and verdict of every try.
+    pub fn quiz_answers(&self, book: &str) -> Result<Vec<(String, String, String)>> {
+        let db = lock(&self.0);
+        let mut q = db.prepare("SELECT question, answer, verdict FROM quiz_answers WHERE book = ?1 ORDER BY id")?;
+        let rows = q.query_map([book], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// What the reader answered when cho asked for their thoughts, if this library has such answers.
+    pub fn thoughts(&self, book: &str) -> Result<Vec<(String, String)>> {
+        let db = lock(&self.0);
+        if !db.query_row("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'thoughts')", [], |r| r.get(0))? {
+            return Ok(vec![]);
+        }
+        let mut q = db.prepare("SELECT question, answer FROM thoughts WHERE book = ?1 ORDER BY created_at")?;
+        let rows = q.query_map([book], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     // ---- Charm -------------------------------------------------------------------------
