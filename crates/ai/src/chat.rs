@@ -9,7 +9,7 @@ use crate::provider::{lock, AiError, Done, Keep, Provider, Result, Spec, Talk};
 use crate::reading::{self, Page, Range};
 use crate::store::{Chat, Message, Quote};
 use crate::{Assistant, Out};
-use cho_core::store::{chapter_at, Kind};
+use cho_core::store::{chapter_at, hash, Kind};
 use cho_core::text::tidy;
 use cho_core::Pos;
 use serde::Deserialize;
@@ -124,13 +124,20 @@ impl Assistant {
         let mut talk = lock(&slot);
         let mut chat = self.current_chat(book)?;
         let seen = reading::seen(&self.core, book, ask.page)?;
+        let memory = self.memory_text(book)?;
+        let told = if memory.is_empty() { String::new() } else { hash(memory.as_bytes()) };
+
+        if told.is_empty() && !self.store.told(book)?.is_empty() {
+            // The memories were switched off or deleted while an answer was under way.
+            self.drop_session(&mut chat);
+        }
 
         let mut again = false;
         let done = loop {
             if talk.as_mut().is_some_and(|t| !t.alive()) || chat.session.is_none() {
                 *talk = None;
             }
-            let message = self.message(ask, quote.as_ref(), &chat, &seen)?;
+            let message = self.message(ask, quote.as_ref(), &chat, &seen, if chat.session.is_none() || self.store.told(book)? != told { &memory } else { "" })?;
             let open = match talk.as_mut() {
                 Some(open) => open,
                 None => talk.insert(self.open_chat(chat.session.as_deref(), false)?),
@@ -152,6 +159,7 @@ impl Assistant {
         };
 
         self.remember(book, &mut chat, &seen, &done)?;
+        self.store.set_told(book, if chat.session.is_some() { &told } else { "" })?;
         if chat.session.is_none() {
             *talk = None;
         }
@@ -247,7 +255,7 @@ impl Assistant {
     }
 
     /// Writes the question with whatever the conversation does not know yet.
-    fn message(&self, ask: &Ask, quote: Option<&Quote>, chat: &Chat, seen: &[Range]) -> Result<String> {
+    fn message(&self, ask: &Ask, quote: Option<&Quote>, chat: &Chat, seen: &[Range], memory: &str) -> Result<String> {
         let book = ask.book.as_str();
         let fresh = chat.session.is_none();
         let chapters = self.core.chapters(book)?;
@@ -277,6 +285,9 @@ impl Assistant {
             })
             .collect();
         tag("highlights", &highlights.join("\n"));
+        if !memory.is_empty() {
+            tag("memory", &format!("{}\n{memory}", prompts::MEMORY));
+        }
         if let Some(c) = chapter_at(&chapters, ask.page.last()) {
             let share = self.core.text(book, c.start, ask.page.last())?.len() * 100 / self.core.text(book, c.start, c.end)?.len().max(1);
             tag("position", &format!("{}, {share}%", esc(&tidy(&c.title))));

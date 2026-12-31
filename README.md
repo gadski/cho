@@ -45,6 +45,8 @@ You can switch its comments off in the settings.
 
 ![A quiz question with the right answer explained](docs/images/quiz.png)
 
+**Let cho remember you.** This is off until you switch on **Remember me across books**, under **Memory** in the library. After each chapter, cho then keeps a few short sentences: some about you, such as your goals and interests, and some about what you took from this book. It uses them in later chats and comments, so it can connect a new book with one you read before. You can read, change and delete every sentence there.
+
 The screenshots show excerpts from the *Meditations* of Marcus Aurelius, translated by George Long (public domain).
 
 ## Install
@@ -160,6 +162,7 @@ cho keeps the key in the Keychain of your Mac. **Remove key** deletes it from th
 - When you use the AI, book text goes to Anthropic through your own Claude account or API key. An explanation sends the sentence and the text around it. The chat sends what you have read and your highlights, and later passages only when you ask for them.
 - When you let Claude check doubtful pages of a PDF, cho sends the text of those pages and the pages beside them. It asks you first, once for each book.
 - To prepare the main points and quiz, cho sends the whole chapter once you have read a tenth of it. You can turn this off.
+- If you switch on the memory, cho sends your highlights, comments, questions, quiz answers and changed points to Claude after each chapter, to make memories of them. The memories are kept on your Mac and go to Claude with your questions, also in other books. cho tells Claude to leave out health, sexuality, religion, politics and private facts about other people. When you change or delete a memory, or switch the memory off, cho also ends the conversations that held it.
 - cho keeps your conversations on your Mac. Claude Code keeps its own copy, which cho deletes when you start a new conversation or remove the book.
 - cho asks GitHub for the number of the newest version when it opens, and once a day while it is open. It downloads that version only when you click. The request says nothing about you or your books, but GitHub sees your IP address, as any website does.
 - cho has no sign-in of its own and does not read your Claude login. An API key is stored only in the macOS Keychain.

@@ -65,6 +65,7 @@ impl Assistant {
     /// Called as the reader turns pages. Starts the preparation of a chapter when it is time, and
     /// returns the comments whose sentence is on this page.
     pub(crate) fn follow(self: &Arc<Self>, book: &str, page: Page) -> Result<Value> {
+        let _ = self.follow_memory(book, page).map_err(|e| eprintln!("The memories were not updated: {e:?}"));
         let parts = self.parts(book)?;
         let Some((index, part)) = parts.iter().enumerate().rfind(|(_, p)| p.start <= page.last()).filter(|(_, p)| p.kind == Kind::Body) else {
             return Ok(json!({ "part": null, "status": "none", "moments": [] }));
@@ -162,8 +163,12 @@ impl Assistant {
             .map(|h| format!("[{}] {}", esc(h.chapter.as_deref().unwrap_or("")), esc(&h.text)))
             .collect();
         let saved = saved[saved.len().saturating_sub(40)..].join("\n");
+        let memory = match self.memory_text(book)? {
+            m if m.is_empty() => m,
+            m => format!("<memory>\n{}\n{m}\n</memory>\n", prompts::MEMORY_IN_COMMENTS),
+        };
         let message = format!(
-            "<book>{}, {}</book>\n<highlights>\n{saved}\n</highlights>\n{}",
+            "<book>{}, {}</book>\n<highlights>\n{saved}\n</highlights>\n{memory}{}",
             esc(&info.title), esc(&info.author), self.chapter_text(book, part)?,
         );
         let stop = Stop::default();

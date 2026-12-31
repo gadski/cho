@@ -9,6 +9,7 @@
   import { updates } from './lib/updates.svelte';
   import Icon from './Icon.svelte';
   import Library from './Library.svelte';
+  import Memory from './Memory.svelte';
   import Highlights from './Highlights.svelte';
   import Reader from './Reader.svelte';
   import Vocabulary from './Vocabulary.svelte';
@@ -16,7 +17,7 @@
   type Screen =
     | { name: 'library' }
     /** `reading` is the book to go back to, when the list was opened from its page. */
-    | { name: 'highlights' | 'vocabulary'; reading?: Book }
+    | { name: 'highlights' | 'vocabulary' | 'memory'; reading?: Book }
     | { name: 'reader'; book: string; at?: { pos: Pos; mark: Span } };
 
   let screen = $state.raw<Screen>({ name: 'library' });
@@ -109,7 +110,8 @@
     <Reader id={screen.book} at={screen.at} style={shown} chosen={style} {setStyle}
       library={() => show({ name: 'library' })}
       allHighlights={(reading) => show({ name: 'highlights', reading })}
-      vocabulary={(reading) => show({ name: 'vocabulary', reading })} />
+      vocabulary={(reading) => show({ name: 'vocabulary', reading })}
+      memories={(reading) => show({ name: 'memory', reading })} />
   {/key}
 {:else}
   <div class="screen">
@@ -121,6 +123,7 @@
       <button class={['btn', screen.name === 'library' && 'on']} onclick={() => show({ name: 'library' })}>Library</button>
       <button class={['btn', screen.name === 'highlights' && 'on']} onclick={() => show({ name: 'highlights', reading })}>Highlights</button>
       <button class={['btn', screen.name === 'vocabulary' && 'on']} onclick={() => show({ name: 'vocabulary', reading })}>Vocabulary</button>
+      <button class={['btn', screen.name === 'memory' && 'on']} onclick={() => show({ name: 'memory', reading })}>Memory</button>
       <span class="space" data-tauri-drag-region></span>
       {#if updates.next}
         {#if updates.step === 'loading'}
@@ -140,6 +143,8 @@
       <Library {books} {refresh} open={(book) => show({ name: 'reader', book })} openHighlight={openPlace} />
     {:else if screen.name === 'highlights'}
       <Highlights only={screen.reading?.id ?? null} open={openPlace} />
+    {:else if screen.name === 'memory'}
+      <Memory />
     {:else}
       <Vocabulary only={screen.reading?.id ?? null} open={openPlace} />
     {/if}
