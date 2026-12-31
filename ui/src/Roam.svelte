@@ -3,15 +3,17 @@
   import { untrack } from 'svelte';
   import Butterfly from './Butterfly.svelte';
   import Cho from './Cho.svelte';
+  import type { LookName } from './lib/looks';
   import { ACTS, AWAY, choose, END, pause, QUIET, TALL, WIDE, type ActName, type Pose, type Step } from './lib/roam';
 
-  let { width, calm, page, onclick, x = $bindable() }: {
+  let { width, calm, page, onclick, look = 'round', x = $bindable() }: {
     width: number;
     /** Something else has the reader's attention, so the panda sits still. */
     calm: boolean;
     /** Changes when the reader turns a page. */
     page: string | null;
     onclick: () => void;
+    look?: LookName;
     /** Where it is, so that it comes back to the same place after it sat on a card. */
     x: number;
   } = $props();
@@ -21,6 +23,7 @@
   let ms = $state(1000);
   let turns = $state(1);
   let flying = $state(false);
+  let skin = $state<number>();
   let away = $state(false);
   let looking = $state(false);
   let hidden = $state(document.hidden);
@@ -53,6 +56,7 @@
     function rest() {
       pose = 'sit';
       flying = false;
+      skin = undefined;
       if (performance.now() - seen > AWAY) return void (away = true);
       timer = setTimeout(() => {
         const next = choose(before, funny);
@@ -76,6 +80,7 @@
       } else if (now.fly && now.pose === 'watch') way = now.fly[0][0] > x + WIDE / 2 ? 1 : -1;
       pose = now.pose;
       ms = now.ms;
+      skin = now.skin;
       flight?.cancel();
       flying = !!now.fly;
       if (now.fly) {
@@ -97,6 +102,7 @@
       moving?.cancel();
       flight?.cancel();
       flying = false;
+      skin = undefined;
       pose = 'sit';
     };
   }
@@ -111,9 +117,10 @@
 <svelte:document onvisibilitychange={() => (hidden = document.hidden)} />
 
 <div class="strip" style:width="{width}px">
+  {#if skin !== undefined}<svg class="skin" style:left="{skin - 9}px" aria-hidden="true" width="18" height="10" viewBox="0 0 18 10"><path d="M8 1.500C5 3 2 5 1 8.500 4 8.500 6 7.500 7.500 6 7.500 7.500 8 8.500 9.500 9 10.800 8 11 7 10.800 5.800 12.500 7.500 14.500 8.500 17 8.300 16 5 13 2.500 10.200 1.500Z" /></svg>{/if}
   <button bind:this={button} style:transform={at(inside)} style:width="{WIDE}px" style:height="{TALL}px" style:--turns={turns}
     aria-label="Discuss the book" {onclick} onpointerenter={() => (looking = true)} onpointerleave={() => (looking = false)}>
-    <Cho pose={away ? 'nap' : pose} {way} {ms} {still} />
+    <Cho pose={away ? 'nap' : pose} {way} {ms} {still} {look} />
   </button>
   <span bind:this={butterfly} hidden={!flying}><Butterfly /></span>
 </div>
@@ -121,5 +128,6 @@
 <style>
   .strip { position: fixed; left: 0; top: 44px; height: 44px; z-index: 7; pointer-events: none; }
   button { position: absolute; left: 0; top: 0; padding: 0; border: 0; border-radius: 10px; background: none; pointer-events: auto; }
+  .skin { position: absolute; bottom: 0; fill: #F7CE46; stroke: var(--panda-dark); stroke-width: 1.1; stroke-linejoin: round; }
   span { position: absolute; left: -7px; top: -6px; }
 </style>

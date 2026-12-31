@@ -3,7 +3,9 @@
 
 export type Pose =
   | 'sit' | 'watch' | 'walk' | 'run' | 'leap' | 'bamboo' | 'ramen' | 'drink' | 'full'
-  | 'curl' | 'roll' | 'back' | 'dizzy' | 'nap' | 'nose' | 'inhale' | 'sneeze';
+  | 'curl' | 'roll' | 'back' | 'dizzy' | 'nap' | 'nose' | 'inhale' | 'sneeze'
+  | 'wave' | 'yawn' | 'read' | 'booked' | 'music' | 'dance' | 'hoop' | 'gum' | 'pop' | 'push' | 'boing'
+  | 'banana' | 'slip' | 'chilli' | 'hot' | 'dash' | 'spin' | 'scoot' | 'hic';
 
 /** A point on the strip in pixels, from its left end and its top. */
 export type Point = readonly [x: number, y: number];
@@ -14,6 +16,8 @@ export interface Step {
   to?: number;
   /** The way of the butterfly during the step, in even pieces of time. */
   fly?: Point[];
+  /** Where a banana skin lies during the step. */
+  skin?: number;
 }
 
 /** The size of the panda, and of the strip that is kept free of text and buttons. */
@@ -91,12 +95,58 @@ export const ACTS = {
       ...TUMBLE,
     ];
   },
+  wave: () => [{ pose: 'wave', ms: 3000 }],
+  yawn: () => [{ pose: 'yawn', ms: 3200 }],
+  read: () => [{ pose: 'read', ms: 14_400 }, { pose: 'booked', ms: 9_000 }, { pose: 'watch', ms: 1200 }],
+  music: () => [{ pose: 'music', ms: 11_200 }],
+  dance: () => [{ pose: 'dance', ms: 7200 }],
+  hoop: () => [{ pose: 'hoop', ms: 6400 }, { pose: 'dizzy', ms: 1800 }],
+  gum: () => [{ pose: 'gum', ms: 4600 }, { pose: 'pop', ms: 2600 }],
+  ball(x, width, random) {
+    const to = away(x, width, 100, 320, random);
+    const way = Math.sign(to - x) || 1;
+    return [{ ...walk(x, to), pose: 'push' }, { pose: 'boing', to: clamp(to + way * 24, width), ms: 900 }, ...TUMBLE];
+  },
+  banana(x, width, random) {
+    // It throws the skin away, goes for a walk, and has forgotten the skin when it comes back.
+    const to = away(x, width, 90, 150, random);
+    const way = Math.sign(to - x) || 1;
+    const skin = x + WIDE / 2;
+    return [
+      { pose: 'banana', ms: 5000 },
+      { ...walk(x, to), skin },
+      { pose: 'watch', ms: 1200, skin },
+      { ...walk(to, x + way * 14), skin },
+      { pose: 'slip', to: clamp(x - way * 40, width), ms: 1100, skin },
+      { pose: 'dizzy', ms: 2600, skin },
+    ];
+  },
+  chilli(x, width, random) {
+    const to = away(x, width, 100, 220, random);
+    const ms = Math.abs(to - x) / 0.11;
+    return [
+      { pose: 'chilli', ms: 3400 }, { pose: 'hot', ms: 2000 },
+      { pose: 'dash', to, ms }, { pose: 'dash', to: x, ms },
+      { pose: 'drink', ms: 2600 }, { pose: 'full', ms: 2600 },
+    ];
+  },
+  tail: () => [{ pose: 'spin', ms: 3200 }, { pose: 'dizzy', ms: 2600 }],
+  scoot: (x, width, random) => {
+    const to = away(x, width, 60, 140, random);
+    return [{ pose: 'scoot', to, ms: Math.abs(to - x) / 0.026 }, { pose: 'wave', ms: 1500 }];
+  },
+  hiccup: () => [
+    { pose: 'hic', ms: 500 }, { pose: 'sit', ms: 1500 }, { pose: 'hic', ms: 500 }, { pose: 'watch', ms: 1100 },
+    { pose: 'hic', ms: 500 }, { pose: 'inhale', ms: 1700 }, { pose: 'hic', ms: 650 }, ...TUMBLE,
+  ],
 } satisfies Record<string, Act>;
 export type ActName = keyof typeof ACTS;
 
 /** Between two funny acts comes a quiet one, so that the strip is no circus. */
-export const QUIET: Partial<Record<ActName, number>> = { stroll: 5, bamboo: 3, nap: 1 };
-const FUNNY: Partial<Record<ActName, number>> = { roll: 3, ramen: 3, chase: 3, sneeze: 1 };
+export const QUIET: Partial<Record<ActName, number>> = { stroll: 6, bamboo: 3, read: 2, music: 2, wave: 1, yawn: 1, nap: 1 };
+const FUNNY: Partial<Record<ActName, number>> = {
+  roll: 3, ramen: 3, chase: 3, banana: 2, chilli: 2, ball: 2, gum: 2, dance: 2, hoop: 2, tail: 2, scoot: 2, hiccup: 1, sneeze: 1,
+};
 
 /** What comes after what was last done, by weight and never the same twice in a row. */
 export function choose(before: ActName | null, funnyBefore: ActName | null, random: Random = Math.random): ActName {
