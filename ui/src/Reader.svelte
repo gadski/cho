@@ -782,7 +782,9 @@
     <div>
       {#if passage}<button class="btn mute" onclick={() => copy(h.text)}>Copy</button>{/if}
       {#if h.color === BARE}<button class="btn mute" onclick={() => colour(h)}>Highlight passage</button>{/if}
-      <button class="btn mute" onclick={removeActive}>{onPage(h) ? 'Remove note' : h.color === BARE ? 'Remove comment' : 'Remove highlight'}</button>
+      <!-- The full name does not fit beside the other two. -->
+      {#if h.color === BARE && !onPage(h)}<button class="btn mute" aria-label="Remove comment" onclick={removeActive}>Remove</button>
+      {:else}<button class="btn mute" onclick={removeActive}>{onPage(h) ? 'Remove note' : 'Remove highlight'}</button>{/if}
     </div>
   </div>
 {/if}
@@ -865,7 +867,7 @@
   .hint { margin-top: 6px; padding: 9px 12px 6px; border-top: 1px solid var(--line); font-size: 13px; line-height: 18px; }
   kbd { font: 500 13px/18px var(--ui-font); color: var(--mute); }
   .mark { width: 316px; max-height: calc(100vh - 182px); padding: 12px; gap: 8px; }
-  .mark > div { display: flex; flex: none; margin-left: -6px; }
+  .mark > div { display: flex; flex-flow: row wrap; flex: none; margin-left: -6px; }
   /* In a small window the other buttons need the room. The key N still works. */
   @media (max-width: 860px) { .write { display: none; } }
   .charm { position: fixed; z-index: 7; width: 58px; height: 58px; padding: 0; border: 0; border-radius: 50%; background: none; }
