@@ -49,7 +49,8 @@ headings, notes, tables, code, figures. A block holds only ranges of page text, 
 mistake in it cannot change what the author wrote. `crates/core/src/layout.rs` builds the sections
 from them, with a map between book and page offsets. The reader shows that book like an EPUB, and
 the original pages on request; `PageMap` in `anchors.ts` turns page offsets into book offsets, so
-highlights are the same in both. Pages the web view was unsure about are kept as `doubts`.
+highlights are the same in both. Page numbers are those of the PDF. An EPUB has none, so
+`progress.ts` counts a page for every 1000 letters. Pages the web view was unsure about are kept as `doubts`.
 Scans have no layout and keep one section per page.
 
 When a PDF is read again, `replace_index` moves highlights, the position and read ranges through

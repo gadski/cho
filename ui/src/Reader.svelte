@@ -10,6 +10,7 @@
   import { MARGIN_GAP, THEMES, type Size, type Theme } from './lib/design';
   import type { BookView, Box, Place, Selected, Shown, Spot, Style } from './lib/view';
   import { deleteWithUndo, minutesLeft } from './lib/actions';
+  import { earlier, letters, pageAt, percent, share } from './lib/progress';
   import { toast } from './lib/toast.svelte';
   import { EpubView } from './lib/epub-view';
   import { WordHint } from './lib/word-hint.svelte';
@@ -99,24 +100,18 @@
     const last = Math.max(start, end - 1);
     return open.chapters.findLast((c) => c.start.section < section || (c.start.section === section && c.start.offset <= last)) ?? null;
   });
-  const earlier = (a: Pos, b: Pos) => a.section < b.section || (a.section === b.section && a.offset < b.offset);
-  function chars(from: Pos, to: Pos, mainOnly = false): number {
-    let sum = 0;
-    for (let i = from.section; i <= to.section && i < open!.sections.length; i++) {
-      const s = open!.sections[i];
-      if (mainOnly && !s.main) continue;
-      sum += (i === to.section ? to.offset : s.len) - (i === from.section ? from.offset : 0);
-    }
-    return sum;
-  }
   const progress = $derived.by(() => {
     if (!open || !place) return null;
+    const { sections, pages, book } = open;
     const first = { section: 0, offset: 0 };
     const here = { section: place.section, offset: place.end };
-    const last = { section: open.sections.length, offset: 0 };
+    const last = { section: sections.length, offset: 0 };
+    const at = { section: place.section, offset: place.start };
     return {
-      share: chars(first, here, true) / (chars(first, last, true) || 1),
-      left: chapter ? minutesLeft(chars(here, chapter.end)) : '',
+      book: share(sections, first, last, here, true),
+      chapter: chapter ? share(sections, chapter.start, chapter.end, here) : 0,
+      left: chapter && (!printed || book.reflowed) ? minutesLeft(letters(sections, here, chapter.end)) : '',
+      page: printed ? place : pageAt(sections, pages, at, place.last),
     };
   });
 
@@ -388,7 +383,7 @@
     const at = following;
     // In a scrolling PDF the next chapter often begins on the same page. The footer offers it there.
     if (printed || !at || at.part === null || at.status === 'none' || !place || ended.has(at.part) || !parts[at.part]) return false;
-    return chars({ section: place.section, offset: place.end }, parts[at.part].end) <= 2;
+    return letters(open!.sections, { section: place.section, offset: place.end }, parts[at.part].end) <= 2;
   });
   function forward(): boolean {
     if (!endsChapter) return false;
@@ -648,6 +643,10 @@
     <button class={['btn', panel === 'contents' && 'on']} aria-expanded={panel === 'contents'} onclick={() => toggle('contents')}><Icon name="list" />Contents</button>
     {#if back.length}<button class="btn" onclick={goBack}><Icon name="back" />Return</button>{/if}
     <span class="space" data-tauri-drag-region></span>
+    {#if progress}
+      <span class="read-share mute" data-tauri-drag-region>{percent(progress.book)}% of the book</span>
+      <span class="space" data-tauri-drag-region></span>
+    {/if}
     {#if open?.book.reflowed}
       <button class={['btn', printed && 'on']} aria-pressed={printed} title="O" onclick={() => void show(!printed).catch(failed)}>Original pages</button>
     {/if}
@@ -667,12 +666,15 @@
 
   <footer class="mute">
     <span class="where">{chapter?.title ?? open?.book.title ?? ''}</span>
-    <span class="left">{printed && place ? `Page ${place.page} of ${place.pages}` : (progress?.left ?? '')}</span>
+    <span class="left">{progress?.left ?? ''}</span>
     {#if checking}<span class="left">{checking}</span>{/if}
     <span class="space"></span>
     {#if end && !end.open}<button class="btn" onclick={() => (end!.open = true)}>{ended.has(end.part) ? 'Back to the main points and quiz' : 'Main points and quiz of the last chapter'}</button>{/if}
+    {#if progress}<span class="number">Page {progress.page.page} of {progress.page.pages}</span>{/if}
   </footer>
-  <div class="progress" aria-hidden="true" style:width="{(progress?.share ?? 0) * 100}%"></div>
+  <!-- The book at the top, the chapter at the bottom. -->
+  <div class="progress top" aria-hidden="true" style:width="{(progress?.book ?? 0) * 100}%"></div>
+  <div class="progress" aria-hidden="true" style:width="{(progress?.chapter ?? 0) * 100}%"></div>
 </div>
 
 {#if panel === 'contents' && open}
@@ -836,7 +838,13 @@
   footer .space { flex: 1; }
   footer .btn { flex: none; }
   footer .btn { color: var(--ink); }
-  .progress { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--line-strong); }
+  .progress { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--line-strong); pointer-events: none; }
+  .progress.top { top: 0; bottom: auto; }
+  .bar { container-type: inline-size; }
+  .read-share { font-size: 13px; line-height: 18px; white-space: nowrap; }
+  /* The buttons come first. The line at the top still shows it. */
+  @container (max-width: 900px) { .read-share { display: none; } }
+  .number { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
   .panel { position: fixed; top: 52px; z-index: 9; }
   .contents { left: 176px; width: 380px; max-height: calc(100% - 130px); overflow: auto; padding: 8px; display: flex; flex-direction: column; }
