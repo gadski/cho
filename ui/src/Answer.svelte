@@ -20,7 +20,7 @@
 </script>
 
 <script lang="ts">
-  import { getContext, onMount } from 'svelte';
+  import { getContext, onMount, tick } from 'svelte';
   import { assist, newJob, type Meaning as Defined, type Message, type Page } from './lib/assist';
   import type { Conversation } from './lib/conversation.svelte';
   import Ask from './Ask.svelte';
@@ -54,9 +54,18 @@
   let askError = $state.raw<unknown>(null);
   let retry = $state.raw<(() => void) | null>(null);
   let job = '';
+  let body = $state<HTMLElement>();
 
   const thread = $derived(talk.messages.filter((m) => mine.includes(m.id)));
   $effect(() => { thinking = (writing && !answer) || talk.thinking(key); });
+
+  // Keep the newest text of the questions in view, unless the reader scrolled up. The first answer is read from its top.
+  let follow = true;
+  $effect(() => {
+    const asked = talk.pending?.owner === key;
+    void [talk.pending?.answers.join(), askError];
+    if (follow && (asked || thread.length)) void tick().then(() => body?.scrollTo({ top: body.scrollHeight }));
+  });
 
   async function load() {
     if (kind !== 'translate' && kind !== 'explain') return;
@@ -79,6 +88,7 @@
 
   async function run(start: () => Promise<Message[]>, skip = 0) {
     askError = null;
+    follow = true;
     try {
       mine = [...mine, ...(await start()).slice(skip).map((m) => m.id)];
       return true;
@@ -118,7 +128,7 @@
     {#if answer && !writing}<button class="btn" onclick={() => copy(answer)}>Copy</button>{/if}
     <button class="btn icon" aria-label="Close" onclick={close}><Icon name="close" size={16} /></button>
   </header>
-  <div class="body">
+  <div class="body" bind:this={body} onscroll={() => (follow = body!.scrollHeight - body!.scrollTop - body!.clientHeight < 60)}>
     {#if (strip && !meaning) || kind === 'ask'}<p class="quote mute">{at?.text}</p>{/if}
     <div class={['about', meaning && 'word']}>
       {#if meaning}<Meaning {meaning} few={strip ? 2 : 4} />{/if}
