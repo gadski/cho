@@ -37,6 +37,7 @@ pub fn call(core: &Core, method: &str, p: Value) -> Result<Value> {
                 "chapters": core.chapters(&id)?,
                 "position": core.position(&id)?,
                 "highlights": core.highlights(Some(&id), "")?,
+                "pages": core.pdf_starts(&id)?,
             })
         }
         "book.section" => {

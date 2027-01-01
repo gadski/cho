@@ -668,6 +668,15 @@ impl Core {
         Ok(Places::new(all))
     }
 
+    /// Where each printed page begins in the book that a PDF became. Empty for any other book.
+    pub fn pdf_starts(&self, id: &str) -> Result<Vec<Pos>> {
+        if !self.book(id)?.reflowed {
+            return Ok(vec![]);
+        }
+        let places = self.places(id)?;
+        Ok((0..self.pdf_length(id)?).filter_map(|page| places.to_book(page, 0)).collect())
+    }
+
     /// Everything the web view needs to connect the letters of a printed page with the book.
     pub fn pdf_page(&self, id: &str, page: usize) -> Result<PdfPage> {
         let text = self.pdf_pages(id)?.into_iter().nth(page).context("This page does not exist")?;

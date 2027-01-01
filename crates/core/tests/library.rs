@@ -163,6 +163,7 @@ fn turns_pdf_pages_into_chapters_without_losing_places() {
     };
     index(serde_json::Value::Null);
     assert!(!core.book(&id).unwrap().reflowed);
+    assert!(core.pdf_starts(&id).unwrap().is_empty());
     let h = core.add_highlight(&id, 0, 10, 25, "yellow", "note").unwrap();
     assert_eq!(h.text, "first chapter");
     core.set_position(&id, Pos { section: 1, offset: 16 }).unwrap();
@@ -196,6 +197,10 @@ fn turns_pdf_pages_into_chapters_without_losing_places() {
     let printed = core.pdf_page(&id, 1).unwrap();
     assert_eq!(printed.places.len(), 2);
     assert_eq!(printed.places[0].text, "the page.");
+    let starts = core.pdf_starts(&id).unwrap();
+    assert_eq!(starts.len(), 2);
+    assert_eq!(starts[0], Pos { section: 0, offset: 0 });
+    assert_eq!(starts[1], Pos { section: 0, offset: printed.places[0].start });
 
     // A repair waits until the book is opened again, and has to have the same words.
     assert_eq!(core.pdf_doubts(&id).unwrap(), [1]);

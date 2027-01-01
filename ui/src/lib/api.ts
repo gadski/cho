@@ -32,6 +32,8 @@ export interface Hit {
 }
 export interface OpenBook {
   book: Book; sections: SectionInfo[]; chapters: Chapter[]; position: Pos | null; highlights: Highlight[];
+  /** Where each printed page of a PDF begins in the book. Empty for a book without printed pages. */
+  pages: Pos[];
 }
 export interface Section {
   html: string; len: number; stylesheets: string[]; styles: string[];
